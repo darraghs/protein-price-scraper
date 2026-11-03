@@ -1,0 +1,30 @@
+enabled,retailer,product_name,url,protein_type,pack_size_g,price_eur,serving_size_g,protein_per_serving_g,kcal_per_serving,page_type,max_products,protein_per_100g,kcal_per_100g,leucine_per_100g_g,comparison_note,fetch_method,notes
+yes,HP Nutrition,,https://www.hpnutrition.ie/all-protein,,,,,,,category,200,,,,,,Category page - every protein product on it is scraped
+yes,Zumub,,https://www.zumub.com/EN/casein/casein-1kg#9155,casein,1000,,,,,product,,,,,,,
+yes,Holland & Barrett IE,,https://www.hollandandbarrett.ie/shop/product/overnight-whey-protein-chocolate-900g-6100004693,,,,,,,product,,,,,,browser,
+yes,Bulk IE,,https://www.bulk.com/ie/products/clear-whey-isolate/bpb-cwhe?o=MTc5LTE3ODg3LDE3OC0xMzQ=,whey_isolate,,,,,,product,,,,,,,
+yes,OstroVit IE,,https://ostrovit.ie/protein-powder,,,,,,,category,,,,,,,Category page - each flavour is a separate product here
+yes,Inside Nutrition,,https://insidenutrition.com/p/whey-protein-powder-2kg--chocolate/in4007,,,,,,,product,,,,,,,
+yes,The Protein Works IE,,https://ie.theproteinworks.com/whey-protein-360,,,,,,,product,,,,,,,
+yes,NXT Nutrition,,https://nxtnutrition.com/products/pure-whey-deluxe-2-1kg,,,,,,,product,,,,,,,
+yes,MyCore Supplements,,https://www.mycoresupplements.ie/product/per4m-whey-protein/,,,,,,,product,,,,,,,
+yes,MyCore Supplements,,https://www.mycoresupplements.ie/product/naughty-boy-advanced-whey-protein-2kg-offer/,,,,,,,product,,,,,,,
+yes,Bulk EU,,https://www.bulk.com/eu/products/pure-whey-protein/bpb-wpc8-0000,,,,,,,product,,,,,,,
+yes,Myprotein IE,,https://www.myprotein.ie/p/sports-nutrition/impact-whey-protein/10530943/,,,,,,,product,,,,,,,
+yes,Myprotein IE,,https://www.myprotein.ie/p/sports-nutrition/impact-whey-isolate/10530911/,,,,,,,product,,,,,,,
+yes,Supplements Direct,,https://www.supplementsdirect.ie/products/per4m-advanced-protein-blend-1-8kg,blend,,,,,,product,,,,,,,
+yes,Femfuelz,,https://femfuelz.com/collections/protein/products/whey-protein,,,,,,,product,,,,,,,
+yes,Kinetica,,https://www.kineticasports.com/products/whey-protein-powder-vanilla-2-27kg,,,,,,,product,,,,,,,
+yes,ESN UK,,https://uk.esn.com/products/esn-designer-whey-protein?variant=47947601379643,,,,,,,product,,,,,,,UK store - prices in GBP
+yes,Bulk EU,,https://www.bulk.com/eu/products/pure-whey-isolate-90/bpb-wpi9-0000,,,,,,,product,,,,,,,
+yes,Optimum Nutrition,,https://www.optimumnutrition.com/products/gold-standard-100-whey-protein-powder-eu,,,,,,,product,,,,,,,
+yes,Vitalabo,,https://www.vitalabo.com/dymatize/elite-100-whey-protein-powder-2170g,,,,,,,product,,,,,,,
+yes,MyCore Supplements,,https://www.mycoresupplements.ie/product/dymatize-iso-100/,whey_isolate,,,,,,product,,,,,,,
+yes,Bulk IE,,https://www.bulk.com/ie/products/clear-whey-isolate/bpb-cwhe,whey_isolate,,,,,,product,,,,,,,
+yes,Ghost EU,,https://eu.ghostlifestyle.com/products/ghost-r-whey-milk-chocolate,,,,,,,product,,,,,,,
+yes,Myprotein IE,,https://www.myprotein.ie/p/sports-nutrition/clear-whey-protein-powder/12081395/,whey_isolate,,,,,,product,,,,,,,
+yes,FDCM (B2B bulk),Whey Protein Concentrate 80% Instant (WPC 80) - 20kg bag,https://fdcm.eu/products/whey-protein-concentrate-80-instant-wpc/,whey,20000,488.40,30,,,product,,78,401.9,8.1,"Benchmark: B2B ingredient, 20kg minimum (EUR24.42/kg x 20kg), likely ex-VAT, shipping extra. 30g serving assumed. Protein/kcal/leucine from supplier spec sheet.",,Spec sheet: fdcm.eu/wp-content/uploads/2022/09/FDCM_Whey_Protein_Concentrate_80_Instant_WPC_80_Instant-1.pdf
+yes,Optimum Nutrition,,https://www.optimumnutrition.com/collections/protein?filter.p.m.custom.contents_type=gid://shopify/FilterSettingGroup/313819403,,,,,,,category,,,,,,,"Category page, filtered to powders (the filter is applied)"
+yes,Bulk EU,,https://www.bulk.com/eu/protein,,,,,,,category,,,,,,,"Category page - vitamins, bars, mass gainers etc. are filtered out"
+yes,Zumub,,https://www.zumub.com/EN/protein,,,,,,,category,200,,,,,,"Category page, 149 products over several pages. Size variants share one page (#id in the link)"
+yes,Holland & Barrett IE,,https://www.hollandandbarrett.ie/shop/sports-nutrition/protein/,,,,,,,category,200,,,,,browser,Category page - needs browser mode

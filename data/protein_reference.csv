@@ -1,0 +1,13 @@
+protein_type,label,leucine_g_per_100g_protein,diaas,confidence,source_note
+whey,Whey concentrate,10.5,0.97,medium,DIAAS: Mathai et al. 2017 (WPC 0.97). Leucine ~10-11% of whey protein.
+whey_isolate,Whey isolate,11.0,1.09,medium,DIAAS: Mathai et al. 2017 (WPI 1.09). Leucine ~11% of protein.
+casein,Casein,9.2,1.18,medium,DIAAS approx. from milk protein concentrate (~80% casein; Mathai 2017 MPC 1.18).
+beef,Beef protein isolate,5.5,0.60,low,Hydrolysed beef isolates are collagen-rich; leucine and DIAAS well below muscle meat. No published DIAAS for these powders.
+soy,Soy isolate,8.0,0.90,medium,DIAAS: Mathai et al. 2017 (SPI 0.90).
+pea,Pea isolate,8.4,0.82,medium,DIAAS: Mathai et al. 2017 (pea protein concentrate 0.82).
+milk,Milk protein,9.8,1.18,medium,DIAAS: Mathai et al. 2017 (MPC 1.18).
+egg,Egg white,8.6,1.13,low,Approximate literature value.
+rice,Rice protein,8.2,0.60,low,Approximate; lysine-limited.
+plant_blend,Plant blend,8.0,0.85,low,Depends on blend ratio.
+blend,Mixed / other,9.0,0.95,low,Fallback when type unclear.
+collagen,Collagen,2.8,0.00,high,Collagen lacks tryptophan so DIAAS is 0.
