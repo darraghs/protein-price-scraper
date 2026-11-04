@@ -139,13 +139,55 @@ def _money(v, cur: str = "EUR") -> str:
     return "" if v is None else (f"€{v:.2f}" if cur in ("", "EUR") else f"{v:.2f} {cur}")
 
 
+def _unit(c: dict) -> float | None:
+    price, pack = _f(c.get("price")), _f(c.get("pack_size_g"))
+    return price / pack if price is not None and pack else None
+
+
 def _best(children: list[dict]) -> dict:
-    """The row that represents a group: best price per gram of protein among euro prices, else the first."""
-    priced = [c for c in children if _f(c.get("price_per_g_protein")) is not None and (c.get("currency") or "EUR") == "EUR"]
-    return min(priced, key=lambda c: _f(c["price_per_g_protein"])) if priced else children[0]
+    """The row that represents a group: best price per gram of protein among euro prices; failing that (no protein
+    figure on the page) the best price per gram of pack; failing that the first."""
+    eur = [c for c in children if (c.get("currency") or "EUR") == "EUR"]
+    priced = [c for c in eur if _f(c.get("price_per_g_protein")) is not None]
+    if priced:
+        return min(priced, key=lambda c: _f(c["price_per_g_protein"]))
+    by_pack = [c for c in eur if _unit(c) is not None]
+    return min(by_pack, key=_unit) if by_pack else children[0]
 
 
-def _group_body(children: list[dict]) -> str:
+def _order_lines(lines: dict[tuple, list[dict]]) -> list[list[dict]]:
+    """Lines sorted so that the retailers of one product sit together, cheapest retailer first, and products run
+    from the best value down. Ranking uses price per gram of protein; where a retailer's page gave no protein
+    figure it is worked out from the same product's figure at another retailer (same product, same protein content),
+    so a missing figure never pushes the cheaper retailer down. Non-euro and unpriced lines go last."""
+    best = {key: _best(ch) for key, ch in lines.items()}
+    ratio: dict = {}  # per product: price per g of protein / price per g of pack, from any listing that has both
+    for (gid, _), ch in lines.items():
+        for c in ch:
+            pg, u = _f(c.get("price_per_g_protein")), _unit(c)
+            if pg is not None and u and gid not in ratio:
+                ratio[gid] = pg / u
+
+    def rank(key):
+        b, gid = best[key], key[0]
+        if (b.get("currency") or "EUR") != "EUR":
+            return None
+        pg = _f(b.get("price_per_g_protein"))
+        if pg is not None:
+            return pg
+        u = _unit(b)
+        return u * ratio[gid] if u is not None and gid in ratio else None
+
+    ranks = {key: rank(key) for key in lines}
+    inf = float("inf")
+    top: dict = {}  # product -> its best (lowest) line rank
+    for (gid, _), rk in ranks.items():
+        top[gid] = min(top.get(gid, inf), rk if rk is not None else inf)
+    order = sorted(lines, key=lambda k: (top[k[0]], str(k[0]), ranks[k] if ranks[k] is not None else inf, str(k[1])))
+    return [lines[k] for k in order]
+
+
+def _group_body(children: list[dict], others: list[str] | None = None) -> str:
     children = sorted(children, key=lambda c: (_f(c.get("pack_size_g")) or 0, _f(c.get("price")) or 0))
     best = _best(children)
     e = lambda x: html.escape(str(x), quote=True)
@@ -162,12 +204,13 @@ def _group_body(children: list[dict]) -> str:
     price_txt = "" if not prices else (_money(min(prices), cur) if min(prices) == max(prices) else f"{_money(min(prices), cur)}–{_money(max(prices), cur)}")
     listing_txt = "1 listing" if single else (f"{n_sizes} size{'s' if n_sizes != 1 else ''} · {len(children)} listings" if n_sizes else f"{len(children)} listings")
     ty = _type_key(best)
+    also = f'<div class="muted">also at {html.escape(", ".join(others))}</div>' if others else ""
     link = best.get("buy_link") or ""
     num = lambda v, kind, extra="": f'<td class="n" data-v="{e(v)}">{_fmt(str(v), kind) if v not in ("", None) else ""}{extra}</td>'
     parent = (
         f'<tr class="parent" title="{e(best.get("notes") or "")}"><td data-v=""></td>'
         f'<td data-v="{e(best.get("retailer") or "")}">{html.escape(best.get("retailer") or "")}</td>'
-        f'<td class="name" data-v="{e(title or "")}">{html.escape(title or "")}</td>'
+        f'<td class="name" data-v="{e(title or "")}">{html.escape(title or "")}{also}</td>'
         f'<td data-v=""><a class="buy" href="{e(link)}" target="_blank" rel="noopener nofollow">Buy</a></td>'
         f'<td data-v="{e(best.get("protein_type") or "")}">{html.escape(TYPE_LABELS.get(best.get("protein_type") or "", best.get("protein_type") or "")) if best.get("protein_type") else "<span class=na>unknown</span>"}</td>'
         f'{_grade_cell(best)}'
@@ -273,11 +316,14 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
     lines: dict[tuple, list[dict]] = {}
     for r in rows:
         lines.setdefault((r.get("product_group_id") or r.get("product_name"), r.get("retailer")), []).append(r)
-    ordered_lines = sorted(lines.values(), key=lambda ch: (_f(_best(ch).get("price_per_g_protein")) is None,
-                                                           _f(_best(ch).get("price_per_g_protein")) or 0))
+    ordered_lines = _order_lines(lines)
     g_heads = "".join(f"<th>{h}</th>" for h in ["", "Retailer", "Product", "Buy", "Type", "Grade", "€ / g protein (best size)",
                                                   "Packs", "Price", "Listings", "Protein / serving (g)", "Leucine (g)", "DIAAS"])
-    g_body = "".join(_group_body(ch) for ch in ordered_lines)
+    sold_by: dict[str, set] = {}
+    for (gid, ret) in lines:
+        sold_by.setdefault(gid, set()).add(ret)
+    g_body = "".join(_group_body(ch, sorted(sold_by.get(_best(ch).get("product_group_id") or "", set()) - {_best(ch).get("retailer")}))
+                     for ch in ordered_lines)
 
     page = (f'<!doctype html><meta charset="utf-8"><title>Protein prices - Ireland</title><style>{CSS}</style>'
             f'<h1>Protein prices - Ireland</h1><div class="sub">Scraped {generated:%d %b %Y %H:%M}. Click a column to '

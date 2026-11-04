@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import re
+import statistics
 from collections import Counter, defaultdict
 
 BRANDS = [
@@ -36,12 +37,15 @@ FLAVOUR = set("""chocolate vanilla strawberry banana cream caramel salted cookie
  pistachio toffee fudge brownie cereal fruity honey maple syrup golden rich gourmet smooth supreme berry berries forest red
  velvet pina colada bubblegum candy popcorn mint dark milkshake creamy jelly kiwi lime cherry pineapple summer fruits sundae
  dream chip doughnut donut churros banoffee pie lemonade cola blue razz iced mixed fruit tropical passion hershey hersheys
- cookies oreo kinder bueno lotus biscoff rocky road custard jam choc vanila straw choco choccy nutty""".split())
+ cookies oreo kinder bueno lotus biscoff rocky road custard jam choc vanila straw choco choccy nutty creme delight belgian double juicy""".split())
 NOISE = set("powder protein the and of pre order bb free by new".split())
+# Marketing words that differ between a brand's own shop and a reseller without changing the product:
+# "Gold Standard 100% Casein" (Optimum Nutrition) is HP's "Optimum Nutrition Casein". Kept in the label, ignored for matching.
+DESCRIPTORS = set("gold standard 100% pure premium original based hydrolyzed hydrolysed blend".split())
 
 
 def _clean(name: str | None) -> str:
-    n = html.unescape(name or "").lower()
+    n = html.unescape(name or "").lower().replace("egg white", "eggwhite")  # 'white' alone is a flavour
     n = re.sub(r"\bbb\s*\d{1,2}\s*[-/ ]\s*\d{2,4}\b", " ", n)   # "BB 01-2027" best-before date
     n = re.sub(r"\+.*$", " ", n)                  # "+ free shaker" / "+ creatine"
     n = re.sub(r"\*[^*]*\*", " ", n)              # "*free shaker*"
@@ -71,8 +75,23 @@ def product_key(name: str | None, retailer: str | None) -> tuple[str, list[str],
     for b in sorted(BRANDS, key=len, reverse=True):
         n = n.replace(f" {b} ", " ")
     label = [w for w in n.split() if w not in FLAVOUR and (not w.isdigit() or len(w) == 3) and w != "bb"]
-    words = [w for w in label if w not in NOISE]
+    words = [w for w in label if w not in NOISE and w not in DESCRIPTORS]
     return (brand or f"({retailer})"), words, label
+
+
+def load_aliases(path) -> list[tuple[str, str, str]]:
+    """Rows of data/product_aliases.csv: (retailer or blank, text the product name contains, product group).
+    For products whose names differ too much to match by rule, e.g. ON's 'Clear Protein Powder' = HP's 'Clear Whey Isolate'."""
+    import csv
+    from pathlib import Path
+    if not path or not Path(path).exists():
+        return []
+    out = []
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        for r in csv.DictReader(f):
+            if (r.get("contains") or "").strip() and (r.get("product_group") or "").strip() and not (r.get("retailer") or "").startswith("#"):
+                out.append(((r.get("retailer") or "").strip().lower(), r["contains"].strip().lower(), r["product_group"].strip()))
+    return out
 
 
 def _is_eur(r: dict) -> bool:
@@ -86,11 +105,18 @@ def _num(v) -> float | None:
         return None
 
 
+def unit_price(r: dict) -> float | None:
+    """Price per gram of pack. For the same product this orders retailers and sizes exactly as price per gram of
+    protein would, so it works even when a page gives no protein figure (e.g. HP's casein)."""
+    price, pack = _num(r.get("price")), _num(r.get("pack_size_g"))
+    return price / pack if price is not None and pack else None
+
+
 def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
-def annotate(rows: list[dict], tolerance: float = 0.03) -> list[dict]:
+def annotate(rows: list[dict], tolerance: float = 0.03, aliases: list | None = None) -> list[dict]:
     """Adds to every row (in place, and returned):
       product_group          'Optimum Nutrition Gold Standard 100% Whey'
       product_group_id       slug of the above, identical for the same product at any retailer
@@ -104,16 +130,27 @@ def annotate(rows: list[dict], tolerance: float = 0.03) -> list[dict]:
         brand, words, label = product_key(r.get("product_name"), r.get("retailer"))
         keyed.append((brand, label))
         r["_key"] = (brand, tuple(sorted(set(words))))
+        name = html.unescape(r.get("product_name") or "").lower()
+        for ret, contains, grp in aliases or []:
+            if contains in name and (not ret or ret == (r.get("retailer") or "").lower()):
+                r["_key"] = ("alias", (_slug(grp),))
+                r["_alias_label"] = grp
+                break
 
     # human label per group: brand plus the line words in the order the shortest member name uses them
     members: dict[tuple, list[int]] = defaultdict(list)
     for i, r in enumerate(rows):
         members[r["_key"]].append(i)
     for key, idx in members.items():
+        if key[0] == "alias":
+            for i in idx:
+                rows[i]["product_group"] = rows[i].pop("_alias_label")
+                rows[i]["product_group_id"] = key[1][0]
+            continue
         shortest = min(idx, key=lambda i: len(keyed[i][1]))
         brand = key[0] if not key[0].startswith("(") else ""
-        label = " ".join(w.upper() if w in ("iso", "wpi", "wpc", "bcaa", "eaa") else w.capitalize()
-                         for w in keyed[shortest][1])
+        label = " ".join(w.upper() if w in ("iso", "wpi", "wpc", "bcaa", "eaa") else
+                         ("Egg White" if w == "eggwhite" else w.capitalize()) for w in keyed[shortest][1])
         if brand:
             label = f"{brand.title()} {label}".strip()
         else:
@@ -139,11 +176,11 @@ def annotate(rows: list[dict], tolerance: float = 0.03) -> list[dict]:
     # best-value size per (group, retailer)
     by_gr: dict[tuple, list[dict]] = defaultdict(list)
     for r in rows:
-        if _num(r.get("price_per_g_protein")) is not None and _is_eur(r):
+        if unit_price(r) is not None and _is_eur(r):
             by_gr[(r["_key"], r.get("retailer"))].append(r)
     for lst in by_gr.values():
         if len({r["pack_class_g"] for r in lst}) >= 2:
-            best_pack = min(lst, key=lambda r: _num(r["price_per_g_protein"]))["pack_class_g"]
+            best_pack = min(lst, key=unit_price)["pack_class_g"]
             for r in lst:
                 if r["pack_class_g"] == best_pack:
                     r["best_size"] = "yes"
@@ -151,20 +188,20 @@ def annotate(rows: list[dict], tolerance: float = 0.03) -> list[dict]:
     # cheapest retailer per (group, pack class)
     by_gp: dict[tuple, dict[str, dict]] = defaultdict(dict)
     for r in rows:
-        pg = _num(r.get("price_per_g_protein"))
+        pg = unit_price(r)
         if pg is None or not _is_eur(r) or r["pack_class_g"] == "":
             continue
         slot = by_gp[(r["_key"], r["pack_class_g"])]
         ret = r.get("retailer")
-        if ret not in slot or pg < _num(slot[ret]["price_per_g_protein"]):
+        if ret not in slot or pg < unit_price(slot[ret]):
             slot[ret] = r  # a retailer's cheapest flavour of that pack stands for it
     for (_, _), slot in by_gp.items():
         if len(slot) < 2:
             continue
-        ranked = sorted(slot.values(), key=lambda r: _num(r["price_per_g_protein"]))
-        best = _num(ranked[0]["price_per_g_protein"])
+        ranked = sorted(slot.values(), key=unit_price)
+        best = unit_price(ranked[0])
         for r in ranked:
-            if _num(r["price_per_g_protein"]) <= best + 1e-12:
+            if unit_price(r) <= best + 1e-12:
                 r["cheapest_for_pack"] = "yes"
         for me in slot.values():
             others = [o for o in ranked if o.get("retailer") != me.get("retailer")]
@@ -180,3 +217,55 @@ def annotate(rows: list[dict], tolerance: float = 0.03) -> list[dict]:
     for r in rows:
         r.pop("_key", None)
     return rows
+
+
+# ---------------------------------------------------------------- merging nutrition facts across a product's listings
+def _mode_or_median(values: list):
+    """The most common value (numbers compared to 1 decimal); on a tie, the median of the numbers."""
+    if not values:
+        return None
+    if isinstance(values[0], str):
+        return Counter(values).most_common(1)[0][0]
+    counts = Counter(round(v, 1) for v in values)
+    top = max(counts.values())
+    leaders = [v for v, c in counts.items() if c == top]
+    return leaders[0] if len(leaders) == 1 else round(statistics.median(values), 1)
+
+
+def consensus(rows: list[dict]) -> dict[str, dict]:
+    """For each product group (rows must have been through annotate): the facts its listings give, merged.
+
+      serving_size_g, protein_pct (per 100 g), kcal_per_100g, protein_type
+
+    When the brand's own shop is among the listings, its values win (Optimum Nutrition's site for Optimum Nutrition
+    products); otherwise the most common value across all listings, whichever retailer or flavour. Used to fill gaps
+    in listings that lack these facts; a listing's own figures are never overwritten."""
+    by: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        by[r.get("product_group_id") or ""].append(r)
+    out: dict[str, dict] = {}
+    for gid, lst in by.items():
+        if not gid:
+            continue
+        direct = [r for r in lst if RETAILER_BRAND.get(r.get("retailer") or "")
+                  and RETAILER_BRAND[r["retailer"]] == brand_of(r.get("product_name"), r.get("retailer"))]
+
+        def kcal100(r):
+            k, sv = _num(r.get("kcal_per_serving")), _num(r.get("serving_size_g"))
+            return k / sv * 100 if k is not None and sv else None
+
+        getters = {
+            "protein_type": lambda r: (r.get("protein_type") or None),
+            "serving_size_g": lambda r: _num(r.get("serving_size_g")),
+            "protein_pct": lambda r: _num(r.get("protein_pct")),
+            "kcal_per_100g": kcal100,
+        }
+        facts = {}
+        for key, get in getters.items():
+            for pool in (direct, lst):  # the brand's own shop first, then everyone
+                vals = [v for v in (get(r) for r in pool) if v is not None]
+                if vals:
+                    facts[key] = _mode_or_median(vals)
+                    break
+        out[gid] = facts
+    return out

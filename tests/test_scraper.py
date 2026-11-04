@@ -6,7 +6,7 @@ import pytest
 from protein_scraper import shopify
 from protein_scraper.classify import classify
 from protein_scraper.cli import build_inputs
-from protein_scraper.metrics import compute, load_reference
+from protein_scraper.metrics import ProductInputs, compute, load_reference
 from protein_scraper.parse import find_leucine_per_serving, parse_page, parse_weight_g, to_float
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -263,8 +263,7 @@ def test_protein_products_kept(name):
 
 
 @pytest.mark.parametrize("name", [
-    "Applied Nutrition Critical Whey 2kg + Clear Beef Protein + Shaker",    # two products
-    "Applied Nutrition Whey Isolate 1.8kg + Amino Fuel + Shaker", "MyProtein Origin Whey Protein + Creatine 1.2Kg",
+    "MyProtein Origin Whey Protein + Creatine 1.2Kg",
     "MyProtein Clear Whey + Collagen 500g", "Optimum Nutrition Protein Shake 12 x 500ml",
     "Optimum Nutrition Protein Water - 12 x 350ml", "Grenade Protein Bar x12", "Myprotein Advent Calendar 2026",
     "Applied Nutrition Protein Cookie Dough - 400g", "USN Diet Fuel High Protein Meal Replacement 2kg",
@@ -628,3 +627,173 @@ def test_both_views_have_the_toggle_and_filters(tmp_path):
     page, _ = _grouped_page(tmp_path)
     for needle in ('id="vg"', 'id="va"', 'id="ft"', 'id="fg"', 'id="xa"', "Expand all", 'id="at" hidden'):
         assert needle in page
+
+
+def test_zumub_brand_is_added_to_the_name():
+    page = ('<html><head><meta property="og:title" content="100% Whey 2kg"></head><body>'
+            '<h1 class="prd-brand-head"><a><span class="prd-brand">Reflex</span></a><span class="prd-name"> 100% WHEY 2KG </span></h1></body></html>')
+    assert parse_page(page).name == "Reflex 100% Whey 2kg"
+    already = page.replace("100% Whey 2kg", "Reflex 100% Whey 2kg")
+    assert parse_page(already).name == "Reflex 100% Whey 2kg"  # no doubled brand
+
+
+def test_alias_file_and_descriptor_matching():
+    rows = [R("HP Nutrition", "Optimum Nutrition Casein Protein 1.8kg", 1800, 83.9, None),
+            R("Optimum Nutrition", "Gold Standard 100% Casein Protein Powder - Chocolate Supreme / 1.82 kg (55 servings)", 1820, 85.99, None),
+            R("HP Nutrition", "Optimum Nutrition Clear Whey Isolate 480g", 480, 36.9, None),
+            R("Optimum Nutrition", "Clear Protein Powder - Blackcurrant / 240 g (10 servings)", 240, 29.99, None),
+            R("HP Nutrition", "MyProtein Impact Whey 1kg", 1000, 32.9, None),
+            R("HP Nutrition", "MyProtein Impact Whey Isolate 1kg", 1000, 44.9, None)]
+    aliases = [("optimum nutrition", "clear protein powder", "Optimum Nutrition Clear Whey Isolate"),
+               ("hp nutrition", "optimum nutrition clear whey isolate", "Optimum Nutrition Clear Whey Isolate")]
+    group.annotate(rows, aliases=aliases)
+    ids = [r["product_group_id"] for r in rows]
+    assert ids[0] == ids[1]                      # 'Gold Standard 100%' is only a descriptor
+    assert ids[2] == ids[3]                      # matched by the alias file
+    assert ids[4] != ids[5] and ids[0] != ids[2]  # impact whey vs impact isolate are different products
+    assert rows[2]["product_group"] == "Optimum Nutrition Clear Whey Isolate"
+
+
+def test_same_product_is_compared_without_a_protein_figure():
+    rows = [R("HP Nutrition", "Optimum Nutrition Casein Protein 1.8kg", 1800, 83.9, None),
+            R("Optimum Nutrition", "Gold Standard 100% Casein Protein Powder / 1.82 kg", 1820, 85.99, None)]
+    group.annotate(rows)
+    assert [r["cheapest_for_pack"] for r in rows] == ["yes", ""]
+    assert rows[0]["same_pack_elsewhere"] == "Optimum Nutrition EUR85.99"
+    assert group.load_aliases("/nonexistent/file.csv") == []
+
+
+def test_report_shows_other_retailers_and_best_row_without_protein_figure(tmp_path):
+    from datetime import datetime
+    from protein_scraper.report import write_html
+    rows = [R("HP Nutrition", "Optimum Nutrition Casein Protein 907g", 907, 47.9, None, buy_link="https://hp/a"),
+            R("HP Nutrition", "Optimum Nutrition Casein Protein 1.8kg", 1800, 83.9, None, buy_link="https://hp/b"),
+            R("Optimum Nutrition", "Gold Standard 100% Casein Protein Powder / 1.82 kg", 1820, 85.99, None, buy_link="https://on/c")]
+    group.annotate(rows)
+    out = tmp_path / "r.html"
+    write_html(rows, out, datetime(2026, 11, 3))
+    page = out.read_text(encoding="utf-8")
+    grouped = page.split('id="gt"')[1].split('id="at"')[0]
+    assert "also at Optimum Nutrition" in grouped and "also at HP Nutrition" in grouped
+    assert grouped.count('<tbody class="grp"') == 2
+    hp = grouped.split('<tbody class="grp"')[1].split('<tr class="detail"')[0]
+    assert 'href="https://hp/b"' in hp                     # no protein figure: the cheapest size per gram of pack is the best value
+
+
+def test_egg_white_keeps_its_white():
+    rows = [R("Zumub", "Zumub Egg White Protein Powder 500g", 500, 17.24, None)]
+    group.annotate(rows)
+    assert "Egg White" in rows[0]["product_group"]
+
+
+def test_retailers_of_one_product_sit_together_cheapest_first(tmp_path):
+    from datetime import datetime
+    from protein_scraper.report import write_html
+    rows = [
+        # H&B has a protein figure, HP does not, but HP is much cheaper for the same 500 g
+        R("Holland & Barrett IE", "PhD Smart Protein Plant Chocolate Cookie 500g", 500, 26.0, 0.0650, buy_link="https://hb/1", protein_type="plant_blend"),
+        R("HP Nutrition", "PhD Smart Plant 500g", 500, 15.9, None, buy_link="https://hp/1", protein_type="plant_blend"),
+        R("HP Nutrition", "Some Other Whey 1kg", 1000, 20.0, 0.0300, buy_link="https://hp/2", protein_type="whey"),
+        R("Zumub", "Zumub Casein 1kg", 1000, 39.99, 0.0500, cur="GBP", buy_link="https://z/1", protein_type="casein"),
+    ]
+    group.annotate(rows)
+    out = tmp_path / "o.html"
+    write_html(rows, out, datetime(2026, 11, 3))
+    grouped = out.read_text(encoding="utf-8").split('id="gt"')[1].split('id="at"')[0]
+    order = [m for m in __import__("re").findall(r'<tr class="parent"[^>]*><td data-v=""></td><td data-v="([^"]*)">', grouped)]
+    # PhD (implied 0.0398 at HP) beats the whey (0.0300)? no: whey 0.0300 is cheaper, so it leads; then PhD: HP before H&B
+    assert order == ["HP Nutrition", "HP Nutrition", "Holland &amp; Barrett IE", "Zumub"]  # the page escapes the ampersand
+    names = __import__("re").findall(r'<td class="name" data-v="([^"]*)"', grouped)
+    assert names[0].startswith("Some Other Whey") and "PhD" in names[1] and "PhD" in names[2]
+
+
+# ---------------------------------------------------------------- filling gaps from the same product's other listings
+def test_protein_claim_with_commas_and_serving_count_in_name():
+    assert find_protein("Performance Benefits: 24g of premium, slow-digesting protein per serving. Contributes") == (None, 24)
+    site = {"retailer": "Optimum Nutrition", "url": "https://x"}
+    p = build_inputs({**site}, None, None)  # no page: just check the servings rule on a named product
+    p.name, p.pack_size_g = "Gold Standard 100% Casein - Chocolate / 1.82 kg (55 servings)", 1820
+    p2 = build_inputs({**site, "pack_size_g": "1820", "product_name": p.name}, None, "x")
+    assert p2.serving_size_g == 33.1 and any("55 servings" in n for n in p2.notes)
+    # a pack/servings ratio outside 10-100 g is not a serving size
+    p3 = build_inputs({**site, "pack_size_g": "1000", "product_name": "Whey 1kg (3 servings)"}, None, "x")
+    assert p3.serving_size_g is None
+
+
+def _row(retailer, name, pack, price, **kw):
+    return compute(ProductInputs(retailer=retailer, url="https://x/" + name.replace(" ", "-"), name=name, price_eur=price,
+                                 pack_size_g=pack, **kw), REFS, "t").as_dict()
+
+
+def test_gaps_are_filled_from_other_listings_of_the_same_product():
+    from protein_scraper.cli import fill_from_group
+    from protein_scraper.metrics import ProductInputs
+    rows = [
+        _row("Optimum Nutrition", "Gold Standard 100% Casein Protein Powder - Chocolate / 1.82 kg (55 servings)", 1820, 85.99,
+             protein_type="casein", serving_size_g=33.1, protein_per_serving_g=24, kcal_per_serving=120),
+        _row("HP Nutrition", "Optimum Nutrition Casein Protein 1.8kg", 1800, 83.9),                       # no facts at all
+        _row("HP Nutrition", "Optimum Nutrition Casein Protein 2lb 907.2g", 907.2, 47.9, serving_size_g=30),  # has its own serving size
+        _row("HP Nutrition", "Applied Nutrition Critical Whey 825g", 825, 36.9),                         # a different product
+    ]
+    group.annotate(rows)
+    assert fill_from_group(rows, REFS, "t") == 2
+    group.annotate(rows)
+    hp18, hp907, other = rows[1], rows[2], rows[3]
+    assert hp18["protein_type"] == "casein" and hp18["serving_size_g"] == 33.1
+    assert hp18["protein_pct"] == pytest.approx(24 / 33.1 * 100, abs=0.1) and hp18["price_per_g_protein"]
+    assert hp18["kcal_per_serving"] == pytest.approx(120, abs=1) and hp18["quality_grade"]
+    assert "filled from other listings of this product" in hp18["notes"]
+    assert hp907["serving_size_g"] == 30                         # its own figure is not overwritten
+    assert hp907["protein_pct"] and "serving size" not in hp907["notes"].split("filled from other listings of this product: ")[-1]
+    assert other["protein_pct"] is None and "filled" not in (other["notes"] or "")  # unrelated product untouched
+
+
+def test_brand_own_shop_wins_when_listings_disagree():
+    rows = [
+        _row("Optimum Nutrition", "Gold Standard 100% Whey Protein Powder / 450 g (15 servings)", 450, 28.99, protein_type="whey",
+             serving_size_g=30, protein_per_100g=80, kcal_per_serving=113),
+        _row("Holland & Barrett IE", "Optimum Nutrition Gold Standard 100% Whey 450g", 450, 37.0, protein_type="whey",
+             serving_size_g=31, protein_per_100g=77, kcal_per_serving=115),
+        _row("HP Nutrition", "Optimum Nutrition Gold Standard 100% Whey 2.02kg", 2020, 56.9),
+    ]
+    group.annotate(rows)
+    facts = group.consensus(rows)
+    gid = rows[0]["product_group_id"]
+    assert facts[gid]["serving_size_g"] == 30 and facts[gid]["protein_pct"] == 80   # Optimum Nutrition's own shop
+    # with no brand-direct listing, the most common value across retailers
+    others = [r for r in rows if r["retailer"] != "Optimum Nutrition"]
+    assert group.consensus(others)[gid]["serving_size_g"] == 31
+
+
+# ---------------------------------------------------------------- offers vs real bundles; pack size from the URL
+@pytest.mark.parametrize("name,keep", [
+    ("Applied Nutrition Critical Whey 2kg + Clear Beef Protein + Shaker", True),     # offer: weight on the main product
+    ("Applied Nutrition Whey Isolate 1.8kg + Amino Fuel + Shaker", True),
+    ("Applied Nutrition Essential Protein 400g + Shaker", True),
+    ("MyProtein Origin Whey Protein + Creatine 1.2Kg", False),                       # combined product: weight comes last
+    ("MyProtein Clear Whey + Collagen 500g", False),
+    ("Whey 1kg + Creatine 300g", False),                                             # two weighed products: a bundle
+    ("Grenade Protein Bar x12", False),
+])
+def test_offer_titles_are_kept_and_real_bundles_dropped(name, keep):
+    assert category.is_protein_product(name) is keep, name
+
+
+def test_offer_page_gets_pack_from_url_and_a_note_about_extras():
+    page = ('<html><head><meta property="og:title" content="Applied Nutrition Critical Whey 2kg + Clear Beef Protein + Shaker">'
+            '<meta itemprop="price" content="55.90"></head><body><h1>Applied Nutrition Critical Whey 2kg + Clear Beef Protein + Shaker</h1></body></html>')
+    site = {"retailer": "HP Nutrition", "url": "https://www.hpnutrition.ie/Applied-Nutrition-Critical-Whey-227kg"}
+    p = build_inputs(site, page, None)
+    assert p.pack_size_g == 2270 and p.price_eur == 55.90
+    assert any("taken from the URL" in n for n in p.notes) and any("title lists extras" in n for n in p.notes)
+    assert p.name.startswith("Applied Nutrition Critical Whey")
+    # the group: the offer title groups with the plain product
+    rows = [R("HP Nutrition", "Applied Nutrition Critical Whey 825g", 825, 26.9, 0.0453),
+            R("HP Nutrition", "Applied Nutrition Critical Whey 2kg + Clear Beef Protein + Shaker", 2270, 55.9, 0.0306)]
+    group.annotate(rows)
+    assert rows[0]["product_group_id"] == rows[1]["product_group_id"]
+    # an explicit pack size in sites.csv is never second-guessed by the URL
+    pinned = build_inputs({**site, "pack_size_g": "2000"}, page, None)
+    assert pinned.pack_size_g == 2000
+    # a URL that merely agrees, or is far off, changes nothing
+    assert build_inputs({**site, "url": "https://x/p/Whey-100kg"}, page, None).pack_size_g == 2000

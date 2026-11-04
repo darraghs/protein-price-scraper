@@ -248,7 +248,8 @@ def find_protein(text: str) -> tuple[float | None, float | None]:
             if v > 100:
                 continue
             return (v, None) if v >= 50 else (None, v)
-    m = re.search(NUM + r"\s*g\s+(?:of\s+)?(?:\w+\s+){0,2}protein\s+per\s+serving", text, re.I)
+    # a claim in the text when the table is an image: "24g of premium, slow-digesting protein per serving"
+    m = re.search(NUM + r"\s*g\s+(?:of\s+)?(?:[\w,\-]+\s+){0,4}protein\s+per\s+serving", text, re.I)
     if m:
         return None, to_float(m.group(1))
     return None, None
@@ -381,6 +382,9 @@ def parse_page(html: str, pack_hint_g: float | None = None) -> Scraped:
     s.variants = find_variants(products)
     if s.pack_size_g is None and not s.variants:
         s.pack_size_g = find_live_pack(text)
+    brand = soup.select_one(".prd-brand")  # Zumub names products without the brand: "100% Whey" is Reflex's
+    if s.name and brand and brand.get_text(strip=True) and brand.get_text(strip=True).lower() not in s.name.lower():
+        s.name = f"{brand.get_text(strip=True)} {s.name}"
     if s.name:  # some shops double-encode: "Isolate &amp;amp; Hydrolysate" arrives as "&amp;"
         s.name = htmllib.unescape(s.name).strip()
     return s

@@ -8,6 +8,7 @@ import csv
 import logging
 import re
 import sys
+from urllib.parse import urlparse
 from datetime import datetime
 from pathlib import Path
 
@@ -48,6 +49,42 @@ def named_with_size(name: str | None, grams: float) -> str:
     named '100% Whey 2kg' that also sells 4 kg gives '100% Whey 2kg' and '100% Whey 4kg'."""
     bare = re.sub(r"[\s,\-]*\b\d+(?:[.,]\d+)?\s?(?:kg|g)\b", "", name or "", flags=re.I).strip(" -,")
     return f"{bare} {size_label(grams)}".strip()
+
+
+def fill_from_group(data: list[dict], refs, stamp: str) -> int:
+    """Merge the nutrition facts of every listing of a product and apply them to the listings that lack them
+    (serving size, protein %, calories, protein type). Own figures are never overwritten. Each filled row is
+    recomputed, so its price per gram of protein, leucine estimate and grade appear, and says so in its notes."""
+    facts = group.consensus(data)
+    filled = 0
+    for i, r in enumerate(data):
+        f = facts.get(r.get("product_group_id") or "", {})
+        miss = {k: v for k, v in {
+            "protein_type": f.get("protein_type") if not r.get("protein_type") else None,
+            "serving_size_g": f.get("serving_size_g") if r.get("serving_size_g") in (None, "") else None,
+            "protein_pct": f.get("protein_pct") if r.get("protein_pct") in (None, "") else None,
+            "kcal_per_100g": f.get("kcal_per_100g") if r.get("kcal_per_serving") in (None, "") else None,
+        }.items() if v is not None}
+        if not miss:
+            continue
+        num = lambda v: None if v in (None, "") else float(v)
+        label_leucine = num(r.get("est_leucine_per_serving_g")) if r.get("leucine_source") == "label" else None
+        inputs = ProductInputs(
+            retailer=r["retailer"], url=r["buy_link"], name=r["product_name"],
+            protein_type=r.get("protein_type") or miss.get("protein_type"),
+            price_eur=num(r.get("price")), currency=r.get("currency") or "EUR", pack_size_g=num(r.get("pack_size_g")),
+            serving_size_g=num(r.get("serving_size_g")) or miss.get("serving_size_g"),
+            protein_per_serving_g=num(r.get("protein_per_serving_g")),
+            protein_per_100g=num(r.get("protein_pct")) or miss.get("protein_pct"),
+            kcal_per_serving=num(r.get("kcal_per_serving")), kcal_per_100g=miss.get("kcal_per_100g"),
+            leucine_per_serving_g=label_leucine,
+            notes=[n for n in (r.get("notes") or "").split("; ") if n and "protein type unknown" not in n])
+        names = {"protein_type": "protein type", "serving_size_g": "serving size", "protein_pct": "protein %",
+                 "kcal_per_100g": "calories"}
+        inputs.notes.append("filled from other listings of this product: " + ", ".join(names[k] for k in miss))
+        data[i] = compute(inputs, refs, stamp).as_dict()
+        filled += 1
+    return filled
 
 
 def size_label(grams: float) -> str:
@@ -124,6 +161,23 @@ def build_inputs(site: dict, html: str | None, error: str | None, shop_json: dic
     if site.get("comparison_note"):
         p.notes.append(site["comparison_note"])
 
+    slug = re.search(r"-(\d)(\d{2})kg/?$", urlparse(p.url).path, re.I)  # HP: ...Critical-Whey-227kg is the 2.27 kg tub
+    if slug and p.pack_size_g and not site.get("pack_size_g"):
+        from_url = float(f"{slug.group(1)}.{slug.group(2)}") * 1000
+        if from_url != p.pack_size_g and abs(from_url - p.pack_size_g) / p.pack_size_g <= 0.15:
+            p.notes.append(f"pack size {from_url:g}g taken from the URL (the title says {p.pack_size_g:g}g)")
+            p.pack_size_g = from_url
+    if p.name and "+" in p.name:
+        extras = [x.strip() for x in re.sub(r"\*[^*]*\*", " ", p.name).split("+")[1:]]
+        extras = [x for x in extras if x and not category.FREEBIE_PART.search(x)]
+        if extras:
+            p.notes.append("title lists extras (+ " + " + ".join(extras) + "): the price may include them")
+    if p.serving_size_g is None and p.pack_size_g and p.name:
+        # "1.82 kg (55 servings)": the shop states how many servings the pack holds
+        m = re.search(r"\b(\d{1,3})\s*servings?\b", p.name, re.I)
+        if m and int(m.group(1)) >= 5 and 10 <= p.pack_size_g / int(m.group(1)) <= 100:
+            p.serving_size_g = round(p.pack_size_g / int(m.group(1)), 1)
+            p.notes.append(f"serving size worked out from {m.group(1)} servings in the name")
     if not p.protein_type:
         p.protein_type = classify(p.name, ingredients)
     return p
@@ -135,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-o", "--output-dir", default=str(ROOT / "output"))
     ap.add_argument("--reference", default=str(ROOT / "data" / "protein_reference.csv"),
                     help="leucine/DIAAS reference table")
+    ap.add_argument("--aliases", default=str(ROOT / "data" / "product_aliases.csv"),
+                    help="listings to treat as the same product (default data/product_aliases.csv)")
     ap.add_argument("--cache-dir", default=str(ROOT / "cache"))
     ap.add_argument("--from-cache", action="store_true", help="re-parse saved pages without downloading")
     ap.add_argument("--delay", type=float, default=2.0, help="seconds between requests to the same site")
@@ -265,7 +321,12 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     data = [r.as_dict() for r in rows]
-    group.annotate(data)  # product_group, pack_class_g, best_size, cheapest_for_pack, same_pack_elsewhere
+    aliases = group.load_aliases(args.aliases)
+    group.annotate(data, aliases=aliases)  # product_group, pack_class_g, best_size, cheapest_for_pack, same_pack_elsewhere
+    n_filled = fill_from_group(data, refs, stamp)
+    if n_filled:  # rows were recomputed: price per gram of protein, grades etc. changed, so group again
+        group.annotate(data, aliases=aliases)
+        log.info(f"filled missing nutrition facts on {n_filled} listings from other listings of the same product")
     data.sort(key=lambda r: (r["currency"] != "EUR", r["price_per_g_protein"] is None, r["price_per_g_protein"] or 0))
     fields = list(rows[0].as_dict().keys()) if rows else []
     if fields:  # product_group sits next to the product name; the other grouping columns go on the end

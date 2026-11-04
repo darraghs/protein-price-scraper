@@ -34,7 +34,27 @@ sort, and each product has a **Buy** button.
 In the grouped view the line's figures are for its **best-value size** (lowest price per gram of protein), a
 `★ best-value size` badge marks it inside the line, and `★ cheapest` marks the retailer with the lowest price per
 gram of protein when several retailers sell the same pack (sizes within 3% count as the same pack, euro prices
-only), with the other retailers' prices alongside. Nothing is removed: grouping only folds rows together.
+only), with the other retailers' prices alongside. Lines are sorted best value first; the retailers of one product sit together, cheapest first (a retailer whose page gave
+no protein figure is ranked using the same product's figure elsewhere). Nothing is removed: grouping only folds rows together. "Cheapest" and "best-value size" are decided on price per
+gram of the pack, which orders the same product exactly as price per gram of protein would, so they work even when a
+page gives no protein figure.
+
+**Filling gaps.** Listings of the same product share facts. If one listing lacks a serving size, protein %, calories or
+protein type, they are filled in from the product's other listings (any retailer, flavour or size), so it gets a price
+per gram of protein, a leucine estimate and a grade. Where listings disagree, the brand's own shop wins (Optimum
+Nutrition's site for Optimum Nutrition products); otherwise the most common value is used. Only gaps are filled: a figure
+a listing states itself is never overwritten, and every filled row says so in its `notes` column. When a shop shows its
+nutrition table as an image, two things on the page are used instead: a claim such as "24g of protein per serving", and
+the servings count in the name ("1.82 kg (55 servings)" gives a 33 g serving, noted as worked out). These are close,
+not exact: check the pack label for anything you will rely on.
+
+**How products are matched.** Brand plus product line, ignoring size, flavour, freebies, and marketing words such as
+"Gold Standard", "100%", "Pure" and "Blend" (so HP's "Optimum Nutrition Casein Protein" is Optimum Nutrition's "Gold
+Standard 100% Casein Protein Powder"). Different products stay apart: "Impact Whey" and "Impact Whey Isolate" are not
+merged. When two listings are the same product but named too differently for a rule to tell, add a line to
+`data\product_aliases.csv` (retailer is optional; `contains` is text the product name contains; every listing given the
+same `product_group` becomes one product), then run the scraper again, or re-run on the saved pages with
+`python scrape.py --from-cache`.
 In the CSV the same link is the `buy_link` column, right after the product name. Every downloaded page is saved in `cache\` so you can fix parsing without
 hitting the sites again.
 
@@ -78,8 +98,12 @@ for rows you've labelled).
   electrolytes, mass gainers, meal replacements, "all in one" mixes, oats and cream of rice, collagen products,
   apparel and gifts. Products with no price are dropped too, and so are products that show no sign of
   being protein (no protein word in the name and under 50% protein once scraped).
-* **Freebies vs bundles:** "Whey 2kg + Free Shaker" is kept (the shaker is a freebie); "Whey 2kg + Creatine" or
-  "+ Clear Beef Protein" is dropped, because the price per gram of protein would be meaningless.
+* **Offers vs bundles:** "Whey 2kg + Free Shaker" is one product with a gift. So is an offer title where the weight is on
+  the main product and the extras have none ("Critical Whey 2kg + Clear Beef Protein + Shaker"): it is kept, and the
+  row's `notes` say the price may include the extras. A real combined product, where the weight comes after the plus
+  ("Origin Whey + Creatine 1.2kg") or both parts are weighed ("Whey 1kg + Creatine 300g"), is dropped, because its price
+  per gram of protein would be meaningless. When a page title rounds the size ("2kg") but the URL says `...-227kg`,
+  the pack size is taken from the URL (2.27 kg) and noted.
 * Only `retailer`, `protein_type` and `fetch_method` from a category row apply to its products. Price and nutrition
   overrides don't, since they'd be wrong for most products. To correct or force one product, add it as its own row.
 * A product that appears in more than one row is only output once.
@@ -156,6 +180,7 @@ protein_scraper/
   shopify.py               Shopify /products/<handle>.js variant prices
   category.py              category pages -> product links, pagination, non-protein filter
   classify.py              protein type from name / ingredients
+  data/product_aliases.csv  your overrides for products the grouping can't match by name
   group.py                 product groups, pack classes, best size, cheapest retailer for a pack
   report.py                writes output/latest.html (grouped + all-products views, filters, Buy buttons)
   metrics.py               all calculations (pure functions - reuse these for the website)

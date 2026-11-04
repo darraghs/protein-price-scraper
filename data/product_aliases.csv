@@ -1,0 +1,6 @@
+retailer,contains,product_group
+# Teach the grouping that two differently named listings are the same product.
+# A listing is matched when its product name CONTAINS the text below (not case-sensitive). 'retailer' is optional:
+# leave it blank to match at every retailer. All listings given the same product_group are treated as one product.
+Optimum Nutrition,clear protein powder,Optimum Nutrition Clear Whey Isolate
+HP Nutrition,optimum nutrition clear whey isolate,Optimum Nutrition Clear Whey Isolate

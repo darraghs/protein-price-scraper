@@ -53,6 +53,7 @@ def _same_host(url: str, base_url: str) -> bool:
 # ---------------------------------------------------------------- which products are protein powder
 # "Whey 2kg + Free Shaker" is one product; "Whey 2kg + Creatine" or "+ Clear Beef Protein" is a bundle whose price
 # per gram of protein would be meaningless.
+WEIGHT = re.compile(r"\b\d+(?:[.,]\d+)?\s?(?:kg|g|lbs?)\b", re.I)
 FREEBIE_PART = re.compile(r"\bfree\b|shaker|multivit\w*|vitamins?\b|bottle|towel|scoop|gift|\bbag\b", re.I)
 
 NOT_POWDER = re.compile(
@@ -85,7 +86,12 @@ def core_name(name: str | None) -> tuple[str, bool]:
     """('Whey 2kg', False) for 'Whey 2kg + Free Shaker'; ('Whey 2kg', True) for 'Whey 2kg + Creatine'."""
     n = re.sub(r"\*[^*]*\*", " ", name or "")  # "*Free Shaker*"
     main, *extras = [p.strip() for p in n.split("+")]
-    return main, any(p and not FREEBIE_PART.search(p) for p in extras)
+    bundle = any(p and not FREEBIE_PART.search(p) for p in extras)
+    # An offer, not a bundle: the weight is on the main product and the extras have none ("Critical Whey 2kg + Clear
+    # Beef Protein + Shaker"). In a real combined product the weight comes last ("Origin Whey + Creatine 1.2kg").
+    if bundle and WEIGHT.search(main) and not any(WEIGHT.search(p) for p in extras):
+        bundle = False
+    return main, bundle
 
 
 def not_powder(text: str | None) -> bool:
