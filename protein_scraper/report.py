@@ -48,7 +48,8 @@ a.buy{display:inline-block;background:#0b5fff;color:#fff;text-decoration:none;pa
 a.buy:hover{background:#0847c4}
 .bar{display:flex;gap:1.2rem;align-items:center;flex-wrap:wrap;margin:0 0 .8rem;padding:.6rem .8rem;background:#f7f8fa;
 border:1px solid #e3e3e3;border-radius:6px}.bar label{display:flex;gap:.4rem;align-items:center;font-weight:600}
-.bar select{font:inherit;padding:.25rem .4rem}.bar button{font:inherit;padding:.25rem .6rem;cursor:pointer}#cnt{color:#555}
+.bar select{font:inherit;padding:.25rem .4rem}
+.ms{position:relative}.ms>summary{list-style:none;border:1px solid #b8bec9;background:#fff;border-radius:4px;padding:.25rem .6rem;cursor:pointer;font-weight:400;min-width:7rem}.ms>summary::after{content:' ▾'}.ms[open]>summary{border-color:#0b5fff}.ms .opts{position:absolute;z-index:5;top:100%;left:0;margin-top:2px;background:#fff;border:1px solid #b8bec9;border-radius:6px;box-shadow:0 4px 12px #0002;padding:.3rem;min-width:100%;white-space:nowrap}.ms .opts label{display:flex;gap:.5rem;font-weight:400;padding:.2rem .5rem;cursor:pointer}.ms .opts label:hover{background:#f0f3f9}.bar button{font:inherit;padding:.25rem .6rem;cursor:pointer}#cnt{color:#555}
 .g{display:inline-block;min-width:1.7rem;text-align:center;font-weight:700;border-radius:4px;padding:.1rem .4rem;color:#fff}
 .gA{background:#1b8a3f}.gB{background:#5aa02c}.gC{background:#d99a00}.gD{background:#c0392b}
 .g.lo{background:#fff;border:2px dashed currentColor;padding:0 .3rem}.gA.lo{color:#1b8a3f}.gB.lo{color:#5aa02c}
@@ -67,21 +68,25 @@ JS = r"""(function(){
 const $=id=>document.getElementById(id);
 const ft=$('ft'),fg=$('fg'),cnt=$('cnt'),gt=$('gt'),at=$('at'),bg=$('vg'),ba=$('va'),bx=$('xa');
 const gbodies=[...gt.tBodies],arows=[...at.tBodies[0].rows];let view='grouped';
-const pass=el=>(!ft.value||el.dataset.type===ft.value)&&(!fg.value||el.dataset.grade===fg.value);
+const boxes=m=>[...m.querySelectorAll('input')];
+const chosen=m=>new Set(boxes(m).filter(c=>c.checked).map(c=>c.value));
+const pass=el=>{const t=chosen(ft),g=chosen(fg);return(!t.size||t.has(el.dataset.type))&&(!g.size||g.has(el.dataset.grade))};
+function label(m){const on=boxes(m).filter(c=>c.checked);const sm=m.querySelector('summary');
+ sm.textContent=on.length===0?m.dataset.all:on.length<=2?on.map(c=>c.nextElementSibling.textContent).join(', '):on.length+' selected'}
 function apply(){let n=0;
  if(view==='grouped'){gbodies.forEach(b=>{const ok=pass(b);b.hidden=!ok;if(ok)n++});
   cnt.textContent='Showing '+n+' of '+gbodies.length+' product lines (click a line for its sizes and flavours)'}
  else{arows.forEach(r=>{const ok=pass(r);r.hidden=!ok;if(ok)n++});cnt.textContent='Showing '+n+' of '+arows.length+' listings'}}
-const lab=new Map([...ft.options,...fg.options].map(o=>[o,o.textContent.replace(/\s*\(\d+\)$/,'')]));
 function counts(){const els=view==='grouped'?gbodies:arows,tc={},gc={};
  els.forEach(e=>{tc[e.dataset.type]=(tc[e.dataset.type]||0)+1;gc[e.dataset.grade]=(gc[e.dataset.grade]||0)+1});
- [...ft.options].forEach(o=>o.textContent=lab.get(o)+' ('+(o.value===''?els.length:(tc[o.value]||0))+')');
- [...fg.options].forEach(o=>o.textContent=lab.get(o)+(o.value===''?'':' ('+(gc[o.value]||0)+')'))}
+ boxes(ft).forEach(c=>c.parentNode.querySelector('b').textContent=tc[c.value]||0);
+ boxes(fg).forEach(c=>c.parentNode.querySelector('b').textContent=gc[c.value]||0)}
 function setView(v){view=v;counts();gt.hidden=v!=='grouped';at.hidden=v==='grouped';bx.hidden=v!=='grouped';
  bg.classList.toggle('on',v==='grouped');ba.classList.toggle('on',v!=='grouped');apply()}
 bg.onclick=()=>setView('grouped');ba.onclick=()=>setView('all');
-ft.onchange=fg.onchange=apply;
-$('reset').onclick=()=>{ft.value='';fg.value='';apply()};
+[ft,fg].forEach(m=>{m.onchange=()=>{label(m);apply()};label(m)});
+document.addEventListener('click',e=>[ft,fg].forEach(m=>{if(!m.contains(e.target))m.open=false}));
+$('reset').onclick=()=>{[ft,fg].forEach(m=>{boxes(m).forEach(c=>c.checked=false);label(m)});apply()};
 let open=false;bx.onclick=()=>{open=!open;gbodies.forEach(b=>{b.rows[0].classList.toggle('open',open);b.rows[1].hidden=!open});bx.textContent=open?'Collapse all':'Expand all'};
 gt.addEventListener('click',e=>{const tr=e.target.closest('tr.parent');if(!tr||e.target.closest('a'))return;
  const d=tr.nextElementSibling;d.hidden=!d.hidden;tr.classList.toggle('open',!d.hidden)});
@@ -254,16 +259,16 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
     for r in rows:
         counts[_type_key(r)] = counts.get(_type_key(r), 0) + 1
     ordered = [t for t in TYPE_ORDER if t in counts] + sorted(t for t in counts if t not in TYPE_ORDER)
-    type_opts = f'<option value="">All types ({len(rows)})</option>' + "".join(
-        f'<option value="{html.escape(t, quote=True)}">'
-        f'{html.escape(TYPE_LABELS.get(t, "Unknown" if t == "unknown" else t))} ({counts[t]})</option>'
+    type_opts = "".join(
+        f'<label><input type="checkbox" value="{html.escape(t, quote=True)}">'
+        f'<span>{html.escape(TYPE_LABELS.get(t, "Unknown" if t == "unknown" else t))}</span> (<b>{counts[t]}</b>)</label>'
         for t in ordered)
     gcounts: dict[str, int] = {}
     for r in rows:
         g = r.get("quality_grade") or "none"
         gcounts[g] = gcounts.get(g, 0) + 1
-    grade_opts = f'<option value="">All grades</option>' + "".join(
-        f'<option value="{g}">{"Grade " + g if g != "none" else "Not graded"} ({gcounts[g]})</option>'
+    grade_opts = "".join(
+        f'<label><input type="checkbox" value="{g}"><span>{"Grade " + g if g != "none" else "Not graded"}</span> (<b>{gcounts[g]}</b>)</label>'
         for g in ["A", "B", "C", "D", "none"] if g in gcounts)
 
     heads = [f"<th>{h}</th>" for _, h, _ in COLUMNS]
@@ -330,8 +335,8 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
             f'sort, hover a row for notes. Prices change: check the retailer before buying.</div>{legend}'
             f'<div class="bar"><span class="seg"><button id="vg" type="button" class="on">Grouped</button>'
             f'<button id="va" type="button">All products</button></span>'
-            f'<label>Type <select id="ft">{type_opts}</select></label>'
-            f'<label>Grade <select id="fg">{grade_opts}</select></label>'
+            f'<label>Type <details class="ms" id="ft" data-all="All types"><summary></summary><div class="opts">{type_opts}</div></details></label>'
+            f'<label>Grade <details class="ms" id="fg" data-all="All grades"><summary></summary><div class="opts">{grade_opts}</div></details></label>'
             f'<button id="reset" type="button">Reset</button><button id="xa" type="button">Expand all</button>'
             f'<span id="cnt"></span></div>'
             f'<table id="gt"><thead><tr>{g_heads}</tr></thead>{g_body}</table>'

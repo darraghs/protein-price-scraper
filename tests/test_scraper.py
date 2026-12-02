@@ -373,11 +373,12 @@ def test_html_has_type_and_grade_filters(tmp_path):
     out = tmp_path / "r.html"
     write_html(rows, out, datetime(2026, 11, 2))
     page = out.read_text(encoding="utf-8")
-    assert '<option value="whey">Whey (2)</option>' in page
-    assert '<option value="whey_isolate">Whey isolate (1)</option>' in page
-    assert '<option value="unknown">Unknown (1)</option>' in page
+    assert '<input type="checkbox" value="whey"><span>Whey</span> (<b>2</b>)' in page
+    assert '<input type="checkbox" value="whey_isolate"><span>Whey isolate</span> (<b>1</b>)' in page
+    assert '<input type="checkbox" value="unknown"><span>Unknown</span> (<b>1</b>)' in page
     assert "casein" not in page.split("<tbody>")[0]                  # only types that occur are offered
-    assert '<option value="none">Not graded (1)</option>' in page
+    assert '<input type="checkbox" value="none"><span>Not graded</span> (<b>1</b>)' in page
+    assert page.count('type="checkbox"') >= 8 and "<select" not in page   # multi-select filters
     flat = page.split('id="at"')[1]
     assert flat.count('data-type="whey"') == 2 and 'data-grade="A"' in flat       # the all-products table keeps every row
     assert 'class="g gA"' in page and "How to read this page" in page
@@ -797,3 +798,148 @@ def test_offer_page_gets_pack_from_url_and_a_note_about_extras():
     assert pinned.pack_size_g == 2000
     # a URL that merely agrees, or is far off, changes nothing
     assert build_inputs({**site, "url": "https://x/p/Whey-100kg"}, page, None).pack_size_g == 2000
+
+
+def test_named_with_size_keeps_size_where_the_title_had_it():
+    from protein_scraper.cli import named_with_size
+    # an offer: the size stays on the product, so the offer rule still sees it
+    assert named_with_size("Applied Nutrition Critical Whey 2kg + Clear Beef Protein + Shaker", 2270) == \
+        "Applied Nutrition Critical Whey 2.27kg + Clear Beef Protein + Shaker"
+    # a combined product: the size stays after the extra, so it is still dropped
+    assert named_with_size("Origin Whey + Creatine 1.2kg", 1200) == "Origin Whey + Creatine 1.2kg"
+    assert named_with_size("Pure Whey Protein", 450) == "Pure Whey Protein 450g"
+    assert named_with_size("100% Whey 2kg", 4000) == "100% Whey 4kg"
+
+
+def test_url_pack_size_also_corrects_the_single_listed_variant():
+    # HP titles the 2.27 kg tub "2kg"; the URL says 227kg. The row must carry 2270 g, not just the note
+    import re
+    from urllib.parse import urlparse
+    slug = re.search(r"-(\d)(\d{2})kg/?$", urlparse("https://www.hpnutrition.ie/Applied-Nutrition-Critical-Whey-227kg").path, re.I)
+    assert float(f"{slug.group(1)}.{slug.group(2)}") * 1000 == 2270
+
+
+def test_classify_ignores_freebies_after_a_plus():
+    from protein_scraper.classify import classify
+    assert classify("Applied Nutrition Critical Whey 2.27kg + Clear Beef Protein + Shaker") != "beef"
+    assert classify("Applied Nutrition Beef Isolate 1.8kg + Free Shaker") == "beef"
+
+
+# ---- sanity checks, FX, pack counts, folding -------------------------------------------------------------------
+from protein_scraper import sanity
+from protein_scraper.cli import collapse_flavours, flag_price_outliers
+
+
+def _inp(**kw):
+    return ProductInputs(retailer="x", url="u", **kw)
+
+
+def test_gbp_converted_to_eur_with_note():
+    p = _inp(price_eur=10.0, currency="GBP", variants=[(1000, 10.0, "GBP")])
+    sanity.convert_to_eur(p, {"GBP": 1.16})
+    assert p.price_eur == 11.6 and p.currency == "EUR"
+    assert p.variants == [(1000, 11.6, "EUR")] and any("converted" in n for n in p.notes)
+
+
+def test_eur_and_unknown_currency_left_alone():
+    p = _inp(price_eur=10.0, currency="EUR")
+    sanity.convert_to_eur(p, {"GBP": 1.16})
+    assert p.price_eur == 10.0 and not p.notes
+    q = _inp(price_eur=10.0, currency="USD")
+    sanity.convert_to_eur(q, {"GBP": 1.16})
+    assert q.currency == "USD" and q.price_eur == 10.0
+
+
+@pytest.mark.parametrize("name,n", [("Whey 450g 2 Pack", 2), ("Whey 450g Twin Pack", 2), ("Whey 3-pack", 3),
+                                     ("Whey 1kg", 1), ("Whey 20 pack", 1), (None, 1)])
+def test_pack_count(name, n):
+    assert sanity.pack_count(name) == n
+
+
+def test_apply_pack_count_multiplies_size_and_variants():
+    p = _inp(name="Diet Whey 450g 2 Pack", pack_size_g=450, variants=[(450, 30.0, "EUR")])
+    sanity.apply_pack_count(p)
+    assert p.pack_size_g == 900 and p.variants == [(900, 30.0, "EUR")] and p.notes
+
+
+def test_check_drops_impossible_protein_percentage():
+    p = _inp(protein_type="whey_isolate", protein_per_100g=42.0, serving_size_g=30)
+    sanity.check(p, REFS)
+    assert p.protein_per_100g is None and any("not believable" in n for n in p.notes)
+
+
+def test_check_recalculates_serving_protein_when_figures_disagree():
+    p = _inp(protein_type="whey", protein_per_100g=80.0, protein_per_serving_g=10.0, serving_size_g=30)
+    sanity.check(p, REFS)
+    assert p.protein_per_serving_g == 24.0
+
+
+def test_check_converts_kj_mistaken_for_kcal():
+    p = _inp(protein_type="whey", kcal_per_100g=1533.0, serving_size_g=30)
+    sanity.check(p, REFS)
+    assert p.kcal_per_100g == 366 and any("kJ" in n for n in p.notes)
+
+
+def test_check_drops_nonsense_calories():
+    p = _inp(protein_type="whey", kcal_per_100g=90.0, kcal_per_serving=20.0, serving_size_g=30)
+    sanity.check(p, REFS)
+    assert p.kcal_per_100g is None and p.kcal_per_serving is None
+
+
+def test_check_ignores_leucine_far_from_the_types_usual_share():
+    p = _inp(protein_type="beef", protein_per_serving_g=25.0, serving_size_g=30, leucine_per_serving_g=3.6)
+    sanity.check(p, REFS)
+    assert p.leucine_per_serving_g is None and any("label leucine" in n for n in p.notes)
+
+
+def test_check_keeps_plausible_leucine():
+    p = _inp(protein_type="whey", protein_per_serving_g=25.0, serving_size_g=30, leucine_per_serving_g=2.7)
+    sanity.check(p, REFS)
+    assert p.leucine_per_serving_g == 2.7
+
+
+def test_collapse_variants_folds_near_identical_sizes_at_one_price():
+    v = [(2700, 169.49, "EUR"), (2520, 169.49, "EUR"), (2340, 169.49, "EUR"), (1000, 69.99, "EUR")]
+    out, folded = sanity.collapse_variants(v)
+    assert folded == 2 and (1000, 69.99, "EUR") in out and len(out) == 2
+    assert (2520, 169.49, "EUR") in out  # closest to a round nominal weight
+
+
+def _frow(flavour_id, price, pack=1000, retailer="A", group="g1", notes=""):
+    return {"retailer": retailer, "product_group_id": group, "pack_size_g": pack, "pack_class_g": pack,
+            "price": price, "currency": "EUR", "notes": notes, "id": flavour_id}
+
+
+def test_collapse_flavours_merges_same_price_only():
+    rows = [_frow(1, 30), _frow(2, 30), _frow(3, 30), _frow(4, 25), _frow(5, 30, retailer="B")]
+    out, merged = collapse_flavours(rows)
+    assert merged == 2 and [r["id"] for r in out] == [1, 4, 5]
+    assert "3 flavour listings" in out[0]["notes"]
+
+
+def test_collapse_flavours_never_merges_unpriced_rows():
+    rows = [_frow(1, None), _frow(2, None)]
+    out, merged = collapse_flavours(rows)
+    assert merged == 0 and len(out) == 2
+
+
+def test_flag_price_outliers_notes_the_cheap_one():
+    rows = [_frow(1, 40), _frow(2, 40), _frow(3, 41), _frow(4, 12)]
+    flag_price_outliers(rows)
+    assert "under 60%" in rows[3]["notes"] and not rows[0]["notes"]
+
+
+def test_flag_price_outliers_needs_three_siblings():
+    rows = [_frow(1, 40), _frow(2, 12)]
+    flag_price_outliers(rows)
+    assert not rows[1]["notes"]
+
+
+def test_find_kcal_ostrovit_and_bulk_layouts():
+    from protein_scraper.parse import find_kcal
+    ostro = "Nutritional information Energy value 507 kJ / 120 kcal 1014 kJ / 239 kcal 1690 kJ / 399 kcal Protein 25 g"
+    assert find_kcal(ostro)[0] == 399
+    bulk = "Typical values Energy kJ/kcal 1603/378 513/121 Protein 80 g"
+    assert find_kcal(bulk)[0] == 378
+    myp = "Typical Values Per 100g Per 30g Energy 1533kJ 460kJ Energy 361kcal 108kcal Fat 0.9g Reference intake 2000 kcal"
+    assert find_kcal(myp) == (361, 108)

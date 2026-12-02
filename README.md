@@ -28,7 +28,7 @@ Output goes to `output\latest.csv` (plus a dated copy `output\protein_prices_YYY
 `output\latest.html`, sorted cheapest price-per-gram-of-protein first. Double-click the HTML file to open it in
 your browser. It opens on the **Grouped** view: one line per product per retailer, with sizes and flavours folded in
 (click a line, or "Expand all", to see every size with its own price and Buy button). **All products** lists every
-scraped row. In both views the **Type** and **Grade** dropdowns filter (they combine, and Reset clears them), columns
+scraped row. In both views the **Type** and **Grade** dropdowns filter (tick as many as you like in each; nothing ticked means all; the two combine, and Reset clears them), columns
 sort, and each product has a **Buy** button.
 
 In the grouped view the line's figures are for its **best-value size** (lowest price per gram of protein), a
@@ -158,6 +158,19 @@ says nothing about price. The thresholds are constants at the top of `protein_sc
 Leucine and DIAAS values live in `data/protein_reference.csv` so you can edit them. They are literature
 averages per protein type, not product measurements. Beef protein isolate is low-confidence: these powders are
 mostly hydrolysed collagen, so their real leucine and DIAAS are well below muscle meat.
+
+## Data checks (sanity.py)
+
+Every product is checked before it is written, and anything repaired or dropped is explained in the `notes` column:
+
+- **Currency**: prices in another currency are converted to EUR using `data/fx_rates.csv` (`currency,eur_per_unit,as_of,note`; edit the GBP rate when it drifts, or pass `--fx other.csv`). Shipping and import charges are not included.
+- **Multi-packs**: "450g 2 Pack" is priced and sized as 900 g.
+- **Protein %** outside the believable range for the protein type is dropped; a per-serving figure that disagrees with the protein % is recalculated from it.
+- **Calories**: kJ mistaken for kcal is converted; implausible kcal per g is dropped.
+- **Label leucine** far from the type's usual share of protein is ignored and estimated instead.
+- **Near-identical sizes** at one price (Myprotein lists 2.7 / 2.52 / 2.34 kg at the same price) are folded to one.
+- **Flavours** of one product at the same shop, pack size and price become one row ("N flavour listings at this price"). A flavour at a different price keeps its own row.
+- A flavour priced under 60% of its siblings (same shop and pack) is kept but flagged.
 
 ## When a site doesn't work
 

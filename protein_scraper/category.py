@@ -71,9 +71,9 @@ EXCLUDE_PRODUCT = re.compile(
     r"|towel|gloves|sweatshirt|leggings",
     re.I,
 )
-MASS_GAINER = re.compile(r"\bmass\b|gainer|weight gain|mass gain|\bjumbo\b", re.I)
+MASS_GAINER = re.compile(r"\bmass\b|gainer|weight gain|mass gain|\bjumbo\b|one stop|muscle fuel", re.I)
 # Snack words that are also common flavours ("Whey Cookies & Cream", "Isolate chocolate-wafers")
-SNACK_WORDS = re.compile(r"cookie|wafer|biscuit|flapjack", re.I)
+SNACK_WORDS = re.compile(r"cookie|wafer|biscuit|flapjack|\bballs?\b|superfood", re.I)
 POWDER_WORDS = re.compile(r"whey|casein|isolate|protein powder|\bpea\b|\bsoya?\b|\bbeef\b|\bvegan protein\b"
                           r"|\d\s?kg\b|\d{3,}\s?g\b", re.I)
 PROTEIN_WORDS = re.compile(r"whey|casein|isolate|protein|\bpea\b|\bsoya?\b|\bbeef\b|\bvegan\b|\bplant\b|egg white",

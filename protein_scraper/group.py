@@ -52,6 +52,7 @@ def _clean(name: str | None) -> str:
     n = re.sub(r"\(.*?\)", " ", n)                # "(15 servings)"
     n = re.sub(r"\b\d+(?:[.,]\d+)?\s*(?:kg|g|lbs?|oz|ml)\b", " ", n)
     n = re.sub(r"\b\d+\s*servings?\b", " ", n)
+    n = re.sub(r"\b(?:\d+|twin|double)[\s-]*packs?\b", " ", n)  # "2 Pack": the same product, twice the weight
     n = re.sub(r"[®™©]", " ", n)
     return re.sub(r"[^a-z0-9% ]+", " ", n)
 

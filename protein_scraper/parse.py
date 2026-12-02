@@ -200,9 +200,16 @@ def find_live_pack(text: str) -> float | None:
 
 # ---------------------------------------------------------------- text regexes
 def _nutrition_region(text: str) -> str:
-    """Text from the nutrition table onwards (reduces false matches from marketing copy)."""
-    m = re.search(r"(nutrition(?:al)? (?:information|facts|info)|typical values|per 100\s?g)", text, re.I)
-    return text[m.start(): m.start() + 2500] if m else ""
+    """Text from the nutrition table onwards (reduces false matches from marketing copy). A "Nutritional information"
+    tab label early in the page is skipped in favour of the occurrence that is followed by real figures."""
+    first = None
+    for m in re.finditer(r"(nutrition(?:al)? (?:information|facts|info|value)|typical values|per 100\s?g)", text, re.I):
+        region = text[m.start(): m.start() + 2500]
+        if first is None:
+            first = region
+        if re.search(r"\d\s*kcal|kj\s*/\s*kcal", region[:700], re.I):
+            return region
+    return first or ""
 
 
 def find_serving_size(text: str) -> float | None:
@@ -255,8 +262,31 @@ def find_protein(text: str) -> tuple[float | None, float | None]:
     return None, None
 
 
+def _kcal_result(vals: list[float]) -> tuple[float | None, float | None]:
+    """Columns of one row (per serving, per 2 servings, per 100 g ...): the largest is per 100 g, the smallest the serving."""
+    vals = [v for v in vals if v]
+    if len(vals) >= 2:
+        return max(vals), min(vals)
+    if len(vals) == 1:
+        return (vals[0], None) if vals[0] > 200 else (None, vals[0])
+    return None, None
+
+
 def find_kcal(text: str) -> tuple[float | None, float | None]:
     region = _nutrition_region(text) or text
+    # "Energy value 507 kJ / 120 kcal 1014 kJ / 239 kcal 1690 kJ / 399 kcal" (OstroVit)
+    m = re.search(r"energy[^0-9]{0,20}" + NUM + r"\s*kJ\s*/\s*" + NUM + r"\s*kcal(?:\s*" + NUM + r"\s*kJ\s*/\s*" + NUM + r"\s*kcal){0,2}",
+                  region, re.I)
+    if m:
+        got = _kcal_result([to_float(v) for v in re.findall(NUM + r"\s*kcal", m.group(0), re.I)])
+        if got != (None, None):
+            return got
+    # "Energy kJ/kcal 1603/378 513/121" (Bulk): the kcal is the second number of each pair
+    m = re.search(r"kj\s*/\s*kcal\s*((?:" + NUM + r"\s*/\s*" + NUM + r"\s*){1,3})", region, re.I)
+    if m:
+        got = _kcal_result([to_float(b) for _, b in re.findall(NUM + r"\s*/\s*" + NUM, m.group(1))])
+        if got != (None, None):
+            return got
     m = re.search(r"energy.{0,80}", region, re.I)
     if m:
         vals = [to_float(v) for v in re.findall(NUM + r"\s*kcal", m.group(0), re.I)]

@@ -10,13 +10,14 @@ NAME_RULES: list[tuple[str, str]] = [
     (r"\bbeef\b|hydrobeef|carnipro", "beef"),
     (r"casein|caseinate", "casein"),
     (r"clear whey|whey isolate|whey protein isolate|isolate whey|\bwpi\b|iso[- ]?whey|isowhey", "whey_isolate"),
-    (r"\bwhey\b", "whey"),
+    (r"\bwhey\b|\bwpc\b", "whey"),
     (r"\bsoya?\b", "soy"),
     (r"\bpea\b", "pea"),
     (r"\brice\b", "rice"),
     (r"\begg\b|albumen", "egg"),
     (r"milk protein", "milk"),
     (r"vegan|plant", "plant_blend"),
+    (r"\bisolate\b|\bclear\b", "whey_isolate"),  # after soy/pea/plant: "Soy Isolate", "Clear Plant Protein"
 ]
 
 # Used on the ingredients text: the earliest-listed protein ingredient is the main one.
@@ -36,7 +37,7 @@ FALLBACK_INGREDIENT = (r"milk protein", "milk")
 
 
 def classify(name: str | None, ingredients: str | None = None) -> str | None:
-    n = (name or "").lower()
+    n = (name or "").lower().split(" + ")[0]  # what follows a "+" is a freebie or add-on, not the product
     for pat, t in NAME_RULES:
         if re.search(pat, n):
             return t

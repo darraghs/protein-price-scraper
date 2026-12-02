@@ -18,6 +18,7 @@ from .metrics import ProductInputs, compute, load_reference
 from .parse import parse_page, to_float
 from . import category, group, shopify
 from .report import write_html
+from . import sanity
 import json
 
 log = logging.getLogger("protein_scraper")
@@ -45,10 +46,57 @@ def is_category_page(site: dict, url: str, html: str | None) -> bool:
 
 
 def named_with_size(name: str | None, grams: float) -> str:
-    """'Pure Whey Protein' + 450 -> 'Pure Whey Protein 450g'. A size already in the name is replaced, so a page
-    named '100% Whey 2kg' that also sells 4 kg gives '100% Whey 2kg' and '100% Whey 4kg'."""
-    bare = re.sub(r"[\s,\-]*\b\d+(?:[.,]\d+)?\s?(?:kg|g)\b", "", name or "", flags=re.I).strip(" -,")
-    return f"{bare} {size_label(grams)}".strip()
+    """'Pure Whey Protein' + 450 -> 'Pure Whey Protein 450g'. A size already in the name is replaced where it
+    stands, so a page named '100% Whey 2kg' that also sells 4 kg gives '100% Whey 2kg' and '100% Whey 4kg', and
+    'Critical Whey 2kg + Free Shaker' keeps its size on the product, not on the freebie."""
+    name = name or ""
+    size = re.compile(r"\b\d+(?:[.,]\d+)?\s?(?:kg|g)\b", re.I)
+    first = size.search(name)
+    if not first:
+        return f"{name.strip(' -,')} {size_label(grams)}".strip()
+    out = name[:first.start()] + size_label(grams) + size.sub("", name[first.end():])
+    return re.sub(r"\s{2,}", " ", re.sub(r"[\s,\-]+(?=\s\+|$)", "", out)).strip(" -,")
+
+
+def flag_price_outliers(data: list[dict]) -> None:
+    """One flavour at under 60% of its sibling flavours' price (same shop, same pack) is probably a wrong or promo
+    price. It stays in the data, with a note."""
+    groups: dict = {}
+    for r in data:
+        if r.get("price") not in (None, "") and r.get("pack_class_g") not in (None, ""):
+            groups.setdefault((r["retailer"], r["product_group_id"], r["pack_class_g"], r["currency"]), []).append(r)
+    for rows in groups.values():
+        if len(rows) < 3:
+            continue
+        prices = sorted(float(r["price"]) for r in rows)
+        median = prices[len(prices) // 2]
+        for r in rows:
+            if float(r["price"]) < 0.6 * median:
+                r["notes"] = "; ".join(n for n in (r.get("notes"), f"price is under 60% of this pack's other flavours "
+                                                                  f"here ({median:g}): check it") if n)
+
+
+def collapse_flavours(data: list[dict]) -> tuple[list[dict], int]:
+    """Flavours of one product at the same shop, pack size and price are one offer. The first row stays (with its
+    buy link), and says how many it stands for. A flavour with a different price stays as its own row."""
+    kept: dict = {}
+    counts: dict = {}
+    out = []
+    for r in data:
+        key = (r["retailer"], r["product_group_id"], r["pack_size_g"], r["price"], r["currency"])
+        if r.get("price") in (None, "") or key not in kept:
+            kept[key] = r
+            counts[key] = 1
+            out.append(r)
+        else:
+            counts[key] += 1
+    merged = 0
+    for key, n in counts.items():
+        if n > 1:
+            row = kept[key]
+            row["notes"] = "; ".join(x for x in (row.get("notes"), f"{n} flavour listings at this price (first shown)") if x)
+            merged += n - 1
+    return out, merged
 
 
 def fill_from_group(data: list[dict], refs, stamp: str) -> int:
@@ -62,7 +110,8 @@ def fill_from_group(data: list[dict], refs, stamp: str) -> int:
         miss = {k: v for k, v in {
             "protein_type": f.get("protein_type") if not r.get("protein_type") else None,
             "serving_size_g": f.get("serving_size_g") if r.get("serving_size_g") in (None, "") else None,
-            "protein_pct": f.get("protein_pct") if r.get("protein_pct") in (None, "") else None,
+            "protein_pct": f.get("protein_pct") if r.get("protein_pct") in (None, "")
+            and r.get("protein_per_serving_g") in (None, "") else None,
             "kcal_per_100g": f.get("kcal_per_100g") if r.get("kcal_per_serving") in (None, "") else None,
         }.items() if v is not None}
         if not miss:
@@ -99,7 +148,8 @@ def link_key(link: str) -> str:
     return base.rstrip("/").lower() + (f"?variant={variant.group(1)}" if variant else "")
 
 
-def build_inputs(site: dict, html: str | None, error: str | None, shop_json: dict | None = None) -> ProductInputs:
+def build_inputs(site: dict, html: str | None, error: str | None, shop_json: dict | None = None,
+                 refs: dict | None = None, fx: dict | None = None) -> ProductInputs:
     pack_hint = to_float(site.get("pack_size_g"))
     p = ProductInputs(retailer=site.get("retailer") or "", url=site["url"])
     if error:
@@ -166,6 +216,7 @@ def build_inputs(site: dict, html: str | None, error: str | None, shop_json: dic
         from_url = float(f"{slug.group(1)}.{slug.group(2)}") * 1000
         if from_url != p.pack_size_g and abs(from_url - p.pack_size_g) / p.pack_size_g <= 0.15:
             p.notes.append(f"pack size {from_url:g}g taken from the URL (the title says {p.pack_size_g:g}g)")
+            p.variants = [(from_url if abs(v[0] - p.pack_size_g) < 1 else v[0], *v[1:]) for v in (p.variants or [])]
             p.pack_size_g = from_url
     if p.name and "+" in p.name:
         extras = [x.strip() for x in re.sub(r"\*[^*]*\*", " ", p.name).split("+")[1:]]
@@ -180,6 +231,9 @@ def build_inputs(site: dict, html: str | None, error: str | None, shop_json: dic
             p.notes.append(f"serving size worked out from {m.group(1)} servings in the name")
     if not p.protein_type:
         p.protein_type = classify(p.name, ingredients)
+    sanity.apply_pack_count(p)            # "2 Pack": the price is for two tubs
+    sanity.convert_to_eur(p, fx or {})    # UK shops list GBP
+    sanity.check(p, refs or {})           # drop or repair figures that cannot be right
     return p
 
 
@@ -191,6 +245,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="leucine/DIAAS reference table")
     ap.add_argument("--aliases", default=str(ROOT / "data" / "product_aliases.csv"),
                     help="listings to treat as the same product (default data/product_aliases.csv)")
+    ap.add_argument("--fx", default=str(ROOT / "data" / "fx_rates.csv"),
+                    help="euros per unit of foreign currencies, for UK shops (default data/fx_rates.csv)")
     ap.add_argument("--cache-dir", default=str(ROOT / "cache"))
     ap.add_argument("--from-cache", action="store_true", help="re-parse saved pages without downloading")
     ap.add_argument("--delay", type=float, default=2.0, help="seconds between requests to the same site")
@@ -202,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s")
     refs = load_reference(Path(args.reference))
+    fx = sanity.load_fx(Path(args.fx))
     sites = read_sites(Path(args.input))
     fetcher = Fetcher(Path(args.cache_dir), delay_s=args.delay, respect_robots=not args.ignore_robots)
     now = datetime.now()
@@ -233,8 +290,12 @@ def main(argv: list[str] | None = None) -> int:
                 jerr = "bad json"
             if jerr:
                 log.debug(f"shopify json failed for {url}: {jerr}")
-        inputs = build_inputs({**site, "url": url}, html, err, shop_json)
+        inputs = build_inputs({**site, "url": url}, html, err, shop_json, refs, fx)
         variants = [] if (site.get("pack_size_g") or site.get("price_eur")) else inputs.variants
+        if variants:
+            variants, folded = sanity.collapse_variants(variants)
+            if folded:
+                inputs.notes.append(f"{folded} near-identical size(s) at the same price folded into one")
         if not variants:
             return [compute(inputs, refs, stamp)]
         # the page offers several pack sizes: one row per size, each with its own price
@@ -323,6 +384,11 @@ def main(argv: list[str] | None = None) -> int:
     data = [r.as_dict() for r in rows]
     aliases = group.load_aliases(args.aliases)
     group.annotate(data, aliases=aliases)  # product_group, pack_class_g, best_size, cheapest_for_pack, same_pack_elsewhere
+    flag_price_outliers(data)
+    data, n_merged = collapse_flavours(data)
+    if n_merged:
+        log.info(f"folded {n_merged} flavour listings that repeat another listing's retailer, pack and price")
+        group.annotate(data, aliases=aliases)
     n_filled = fill_from_group(data, refs, stamp)
     if n_filled:  # rows were recomputed: price per gram of protein, grades etc. changed, so group again
         group.annotate(data, aliases=aliases)
