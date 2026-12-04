@@ -168,6 +168,7 @@ Every product is checked before it is written, and anything repaired or dropped 
 - **Protein %** outside the believable range for the protein type is dropped; a per-serving figure that disagrees with the protein % is recalculated from it.
 - **Calories**: kJ mistaken for kcal is converted; implausible kcal per g is dropped.
 - **Label leucine** far from the type's usual share of protein is ignored and estimated instead.
+- **Out of stock**: sold-out sizes and listings stay in the list (`in_stock` column: `yes` / `no`; a page that doesn't state availability counts as `yes`). They are greyed and tagged "Out of stock" in the HTML, and the **Stock** filter (In stock / Out of stock, tick one or both) controls what shows. The page opens with **In stock** ticked; untick it to see sold-out items too, and Reset goes back to that default. A sold-out listing never counts as the cheapest, a best-value size, or another retailer's price to beat, and a product line's headline figures come from what can be bought. A sold-out flavour doesn't hide a size that another flavour has in stock. Sources: JSON-LD availability and Shopify `available`.
 - **Near-identical sizes** at one price (Myprotein lists 2.7 / 2.52 / 2.34 kg at the same price) are folded to one.
 - **Flavours** of one product at the same shop, pack size and price become one row ("N flavour listings at this price"). A flavour at a different price keeps its own row.
 - A flavour priced under 60% of its siblings (same shop and pack) is kept but flagged.

@@ -74,6 +74,8 @@ class ProductInputs:
     leucine_per_serving_g: float | None = None  # from label, if stated
     notes: list[str] = field(default_factory=list)
     variants: list = field(default_factory=list)  # [(size_g, price, currency)] when the page lists several sizes
+    in_stock: bool | None = None  # False: sold out (None: the page doesn't say, assumed buyable)
+    sold_out_variants: list = field(default_factory=list)  # [(size_g, price, currency)] listed but not in stock
 
 
 @dataclass
@@ -86,6 +88,7 @@ class ProductRow:
     pack_size_g: float | None
     currency: str
     price: float | None
+    in_stock: str
     price_per_kg: float | None
     serving_size_g: float | None
     servings_per_pack: float | None
@@ -174,6 +177,7 @@ def compute(p: ProductInputs, refs: dict[str, ProteinRef], scraped_at: str) -> P
         pack_size_g=_r(p.pack_size_g, 0),
         currency=p.currency or "EUR",
         price=_r(p.price_eur, 2),
+        in_stock="no" if p.in_stock is False else "yes",
         price_per_kg=_r(price_per_kg, 2),
         serving_size_g=_r(p.serving_size_g, 1),
         servings_per_pack=_r(servings, 1),

@@ -33,6 +33,8 @@ class Scraped:
     leucine_per_serving_g: float | None = None  # only when the label states it
     ingredients: str | None = None
     variants: list = field(default_factory=list)  # [(size_g, price, currency)] one per pack size the page offers
+    in_stock: bool | None = None  # False when every offer on the page is sold out; None when the page doesn't say
+    sold_out_variants: list = field(default_factory=list)  # sizes the page lists with no stock
     text: str = ""
     sources: dict[str, str] = field(default_factory=dict)
 
@@ -127,11 +129,44 @@ def _offers(product: dict) -> list[dict]:
     return flat
 
 
+OUT_OF_STOCK = re.compile(r"out\s*_?of\s*_?stock|sold\s*_?out|discontinued|unavailable", re.I)
+
+
+def offer_in_stock(o: dict) -> bool | None:
+    """True/False from a JSON-LD offer's availability, None when the offer does not say."""
+    a = o.get("availability")
+    if a is None:
+        return None
+    return not OUT_OF_STOCK.search(str(a))
+
+
 def _offer_price(o: dict) -> float | None:
     p = o.get("price") or o.get("lowPrice")
     if p is None and isinstance(o.get("priceSpecification"), dict):
         p = o["priceSpecification"].get("price")
     return to_float(str(p)) if p is not None else None
+
+
+def page_in_stock(products: list[dict], pack_hint_g: float | None = None) -> bool | None:
+    """False when the page's own offers are all sold out (for the requested size when one is given), True when
+    any is available, None when no offer states availability. Unrelated products on the page are ignored."""
+    if not products:
+        return None
+    main = str(products[0].get("name") or "").lower()
+    states = []
+    for prod in products:
+        if prod is not products[0] and (not main or not str(prod.get("name") or "").lower().startswith(main)):
+            continue
+        for o in _offers(prod):
+            st = offer_in_stock(o)
+            if st is None:
+                continue
+            if pack_hint_g:
+                w = parse_weight_g(str(o.get("name", ""))) or parse_weight_g(str(prod.get("name", "")))
+                if w and abs(w - pack_hint_g) >= 1:
+                    continue
+            states.append(st)
+    return any(states) if states else None
 
 
 def _pick_price(products: list[dict], pack_hint_g: float | None) -> tuple[float | None, str | None]:
@@ -146,11 +181,11 @@ def _pick_price(products: list[dict], pack_hint_g: float | None) -> tuple[float 
                 continue
             w = parse_weight_g(str(o.get("name", ""))) or variant_weight
             match = bool(pack_hint_g and w and abs(w - pack_hint_g) < 1)
-            candidates.append((match, cur == "EUR", price, cur))
+            candidates.append((match, offer_in_stock(o) is not False, cur == "EUR", price, cur))
     if not candidates:
         return None, None
-    best = sorted(candidates, key=lambda c: (not c[0], not c[1]))[0]
-    return best[2], best[3]
+    best = sorted(candidates, key=lambda c: (not c[0], not c[1], not c[2]))[0]
+    return best[3], best[4]
 
 
 # ---------------------------------------------------------------- size variants
@@ -159,13 +194,9 @@ MIN_PACK_G = 100  # smaller "sizes" are samples / single servings (Zumub lists a
 MAX_SIZES = 10    # more "sizes" than this is a bundle builder (Myprotein: 28 combinations), not a pack ladder
 
 
-def find_variants(products: list[dict]) -> list[tuple[float, float, str]]:
-    """One (size_g, cheapest price, currency) per pack size, from JSON-LD variants whose size is in the variant
-    name, the offer name or a SKU ending in grams. Flavours of the same size collapse to the cheapest."""
-    if not products:
-        return []
+def _size_offers(products: list[dict]):
+    """(size_g, price, currency, in_stock) for every offer of the main product that names a pack size."""
     main = str(products[0].get("name") or "").lower()
-    best: dict[float, tuple[bool, float, str]] = {}
     for prod in products:
         name = str(prod.get("name") or "")
         if prod.get("@type") == "ProductGroup" or (main and not name.lower().startswith(main)):
@@ -178,11 +209,40 @@ def find_variants(products: list[dict]) -> list[tuple[float, float, str]]:
             price, cur = _offer_price(o), (o.get("priceCurrency") or "EUR").upper()
             if not size or size < MIN_PACK_G or not price or price <= 0:
                 continue
-            cand = (cur != "EUR", price, cur)  # EUR before other currencies, then cheapest
-            if size not in best or cand < best[size]:
-                best[size] = cand
-    if len(best) > MAX_SIZES:
+            yield size, price, cur, offer_in_stock(o) is not False
+
+
+def _cheapest_per_size(offers) -> dict[float, tuple[bool, float, str]]:
+    best: dict[float, tuple[bool, float, str]] = {}
+    for size, price, cur, _ in offers:
+        cand = (cur != "EUR", price, cur)  # EUR before other currencies, then cheapest
+        if size not in best or cand < best[size]:
+            best[size] = cand
+    return best
+
+
+def find_variants(products: list[dict]) -> list[tuple[float, float, str]]:
+    """One (size_g, cheapest price, currency) per pack size that can be bought, from JSON-LD variants whose size is
+    in the variant name, the offer name or a SKU ending in grams. Flavours of the same size collapse to the
+    cheapest; a sold-out flavour never sets the price. Sizes with nothing in stock: see find_sold_out_variants."""
+    if not products:
         return []
+    offers = list(_size_offers(products))
+    best = _cheapest_per_size([o for o in offers if o[3]])
+    if len({o[0] for o in offers}) > MAX_SIZES:
+        return []
+    return [(size, price, cur) for size, (_, price, cur) in sorted(best.items())]
+
+
+def find_sold_out_variants(products: list[dict]) -> list[tuple[float, float, str]]:
+    """Pack sizes the page lists but has no stock of (the price is the cheapest sold-out offer)."""
+    if not products:
+        return []
+    offers = list(_size_offers(products))
+    if len({o[0] for o in offers}) > MAX_SIZES:
+        return []
+    live = {o[0] for o in offers if o[3]}
+    best = _cheapest_per_size([o for o in offers if not o[3] and o[0] not in live])
     return [(size, price, cur) for size, (_, price, cur) in sorted(best.items())]
 
 
@@ -350,6 +410,7 @@ def parse_page(html: str, pack_hint_g: float | None = None) -> Scraped:
     if products:
         s.name = products[0].get("name")
         s.price_eur, s.currency = _pick_price(products, pack_hint_g)
+        s.in_stock = page_in_stock(products, pack_hint_g)
         if s.name:
             s.sources["name"] = "jsonld"
         if s.price_eur is not None:
@@ -410,6 +471,7 @@ def parse_page(html: str, pack_hint_g: float | None = None) -> Scraped:
     s.leucine_per_serving_g = find_leucine_per_serving(text, s.serving_size_g)
     s.ingredients = find_ingredients(text)
     s.variants = find_variants(products)
+    s.sold_out_variants = find_sold_out_variants(products)
     if s.pack_size_g is None and not s.variants:
         s.pack_size_g = find_live_pack(text)
     brand = soup.select_one(".prd-brand")  # Zumub names products without the brand: "100% Whey" is Reflex's

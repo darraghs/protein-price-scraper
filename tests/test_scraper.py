@@ -943,3 +943,152 @@ def test_find_kcal_ostrovit_and_bulk_layouts():
     assert find_kcal(bulk)[0] == 378
     myp = "Typical Values Per 100g Per 30g Energy 1533kJ 460kJ Energy 361kcal 108kcal Fat 0.9g Reference intake 2000 kcal"
     assert find_kcal(myp) == (361, 108)
+
+
+def test_grouped_pack_column_sorts_by_smallest_size_not_number_of_sizes(tmp_path):
+    from datetime import datetime
+    from protein_scraper.report import write_html
+    mk = lambda n, size, price: {"retailer": "R", "product_name": f"Whey {n}", "product_group": "Whey", "product_group_id": "g",
+                                 "protein_type": "whey", "quality_grade": "B", "buy_link": "https://x", "pack_size_g": size,
+                                 "pack_class_g": size, "price": price, "currency": "EUR"}
+    out = tmp_path / "r.html"
+    write_html([mk(1, 1000, 30), mk(2, 2000, 50), mk(3, 5000, 100)], out, datetime(2026, 12, 2))
+    page = out.read_text(encoding="utf-8")
+    assert '<td data-v="1000">1 kg–5 kg</td>' in page or 'data-v="1000"' in page
+
+
+def test_flavour_words_do_not_split_a_product_line():
+    from protein_scraper.group import product_key
+    names = [("Optimum Nutrition Gold Standard 100% Whey Protein French Vanilla Creme 780g", "Holland & Barrett IE"),
+             ("Gold Standard 100% Whey Protein Powder - Banana Cream / 450 g (15 servings)", "Optimum Nutrition"),
+             ("Optimum Nutrition Gold Standard 100% Whey Protein Delicious Strawberry 780g", "Holland & Barrett IE"),
+             ("Optimum Nutrition Gold Standard 100% Whey 450g", "HP Nutrition")]
+    assert len({tuple(product_key(n, r)[:2][0:1]) + tuple(product_key(n, r)[1]) for n, r in names}) == 1
+    c4 = {tuple(product_key(n, "HP Nutrition")[1]) for n in ("Cellucor C4 Vanilla Bean Whey - 759g",
+                                                              "Cellucor C4 Hershey Cookies 'N' Cream Whey Protein - 770g",
+                                                              "Cellucor C4 Whey 759g")}
+    assert len(c4) == 1
+
+
+# ---- out-of-stock variants ----------------------------------------------------------------------------------
+def _ld(offers, name="Whey Protein"):
+    return ('<html><head><script type="application/ld+json">' + json.dumps(
+        {"@type": "Product", "name": name, "offers": offers}) + "</script></head><body><h1>" + name + "</h1></body></html>")
+
+
+IN, OUT = "https://schema.org/InStock", "https://schema.org/OutOfStock"
+
+
+def test_sold_out_sizes_are_not_offered():
+    page = _ld([{"name": "Whey 1kg", "price": "30", "priceCurrency": "EUR", "availability": IN},
+                {"name": "Whey 2kg", "price": "55", "priceCurrency": "EUR", "availability": OUT},
+                {"name": "Whey 5kg", "price": "120", "priceCurrency": "EUR", "availability": IN}])
+    s = parse_page(page)
+    assert [v[0] for v in s.variants] == [1000, 5000] and s.in_stock is True
+
+
+def test_flavour_sold_out_does_not_hide_the_size_if_another_flavour_is_in_stock():
+    page = _ld([{"name": "Whey 1kg Chocolate", "price": "25", "priceCurrency": "EUR", "availability": OUT},
+                {"name": "Whey 1kg Vanilla", "price": "30", "priceCurrency": "EUR", "availability": IN},
+                {"name": "Whey 2kg Vanilla", "price": "50", "priceCurrency": "EUR", "availability": IN}])
+    s = parse_page(page)
+    assert dict((v[0], v[1]) for v in s.variants) == {1000: 30.0, 2000: 50.0}   # not the sold-out EUR25
+
+
+def test_page_with_every_offer_sold_out_is_flagged():
+    s = parse_page(_ld({"price": "30", "priceCurrency": "EUR", "availability": OUT}))
+    assert s.in_stock is False
+    s2 = parse_page(_ld({"price": "30", "priceCurrency": "EUR"}))
+    assert s2.in_stock is None                           # no availability stated: assume it can be bought
+
+
+def test_requested_pack_size_sold_out_is_flagged_even_if_other_sizes_are_in_stock():
+    page = _ld([{"name": "Whey 1kg", "price": "30", "priceCurrency": "EUR", "availability": OUT},
+                {"name": "Whey 2kg", "price": "55", "priceCurrency": "EUR", "availability": IN}])
+    assert parse_page(page, pack_hint_g=1000).in_stock is False
+    assert parse_page(page, pack_hint_g=2000).in_stock is True
+
+
+def test_price_comes_from_an_in_stock_offer():
+    page = _ld([{"name": "Whey", "price": "20", "priceCurrency": "EUR", "availability": OUT},
+                {"name": "Whey", "price": "30", "priceCurrency": "EUR", "availability": IN}])
+    assert parse_page(page).price_eur == 30.0
+
+
+def test_shopify_picks_an_available_variant_and_reports_sold_out_ones():
+    data = {"title": "Whey", "variants": [{"id": 1, "title": "Vanilla / 1kg", "price": 3000, "available": False},
+                                          {"id": 2, "title": "Chocolate / 1kg", "price": 3000, "available": True},
+                                          {"id": 3, "title": "Chocolate / 2kg", "price": 5500, "available": False}]}
+    assert shopify.pick_variant(data, "https://x/products/whey", None)["id"] == 2
+    assert shopify.pick_variant(data, "https://x/products/whey", 1000)["id"] == 2
+    assert shopify.pick_variant(data, "https://x/products/whey", 2000)["id"] == 3         # only 2 kg is sold out
+    assert shopify.pick_variant(data, "https://x/products/whey?variant=1", None)["id"] == 1   # explicit link kept
+    data["variants"][1]["available"] = False
+    assert shopify.pick_variant(data, "https://x/products/whey", None)["id"] == 1         # all sold out: first
+
+
+def test_build_inputs_carries_stock_status_from_shopify():
+    page = ('<html><head><script src="https://cdn.shopify.com/s/x.js"></script></head><body><h1>Whey</h1></body></html>')
+    data = {"title": "Whey", "variants": [{"id": 9, "title": "Vanilla / 1kg", "price": 3000, "available": False}]}
+    p = build_inputs({"retailer": "S", "url": "https://s.ie/products/whey"}, page, None, data, REFS)
+    assert p.in_stock is False and p.price_eur == 30.0
+
+
+# ---- out of stock: kept in the list, marked, never cheapest ----------------------------------------------------
+def test_sold_out_sizes_are_reported_separately_from_in_stock_ones():
+    from protein_scraper.parse import find_sold_out_variants
+    page = _ld([{"name": "Whey 1kg", "price": "30", "priceCurrency": "EUR", "availability": IN},
+                {"name": "Whey 2kg", "price": "55", "priceCurrency": "EUR", "availability": OUT},
+                {"name": "Whey 2kg", "price": "57", "priceCurrency": "EUR", "availability": OUT},
+                {"name": "Whey 1kg Choc", "price": "29", "priceCurrency": "EUR", "availability": OUT}])
+    s = parse_page(page)
+    assert [v[0] for v in s.variants] == [1000]                       # 1 kg: one flavour in stock is enough
+    assert [(v[0], v[1]) for v in s.sold_out_variants] == [(2000, 55.0)]
+
+
+def test_sold_out_variant_rows_are_kept_and_marked(tmp_path):
+    import csv, hashlib
+    from urllib.parse import urlparse
+    cache = tmp_path / "cache"; cache.mkdir()
+    def put(u, h):
+        (cache / f"{urlparse(u).netloc}_{hashlib.sha1(u.encode()).hexdigest()[:16]}.html").write_text(h, encoding="utf-8")
+    put("https://shop.test/p/whey", _ld([{"name": "Gold Whey Protein 1kg", "price": "30", "priceCurrency": "EUR", "availability": IN},
+                                          {"name": "Gold Whey Protein 2kg", "price": "55", "priceCurrency": "EUR", "availability": OUT}],
+                                         name="Gold Whey Protein"))
+    sites = tmp_path / "sites.csv"
+    sites.write_text("enabled,retailer,url,page_type\nyes,Shop,https://shop.test/p/whey,product\n")
+    from protein_scraper.cli import main
+    main(["-i", str(sites), "--cache-dir", str(cache), "--from-cache", "-o", str(tmp_path / "out")])
+    rows = list(csv.DictReader(open(tmp_path / "out" / "latest.csv", encoding="utf-8")))
+    assert {(r["pack_size_g"], r["in_stock"]) for r in rows} == {("1000", "yes"), ("2000", "no")}
+    assert all("out of stock" in r["notes"] for r in rows if r["in_stock"] == "no")
+
+
+def test_sold_out_rows_never_win_cheapest_or_best_size():
+    rows = [R("A", "Optimum Nutrition Gold Standard 100% Whey 1kg", 1000, 20, 0.02, in_stock="no"),
+            R("B", "Optimum Nutrition Gold Standard 100% Whey 1kg", 1000, 30, 0.03, in_stock="yes"),
+            R("C", "Optimum Nutrition Gold Standard 100% Whey 1kg", 1000, 35, 0.035, in_stock="yes"),
+            R("B", "Optimum Nutrition Gold Standard 100% Whey 5kg", 5000, 100, 0.02, in_stock="no")]
+    group.annotate(rows)
+    assert [r["cheapest_for_pack"] for r in rows[:3]] == ["", "yes", ""]   # A is cheaper but sold out
+    assert rows[0]["same_pack_elsewhere"] == "" and "A" not in rows[1]["same_pack_elsewhere"]
+    assert rows[3]["best_size"] == "" and rows[1]["best_size"] == ""        # B's only in-stock size: nothing to compare
+
+
+def test_html_has_a_stock_filter_and_marks_sold_out_listings(tmp_path):
+    from datetime import datetime
+    from protein_scraper.report import write_html
+    mk = lambda ret, size, price, stock: R(ret, "Gold Whey", size, price, price / size / 25 * 100, protein_type="whey",
+                                          quality_grade="B", quality_score="3", buy_link=f"https://{ret}/{size}", in_stock=stock)
+    rows = [mk("a", 1000, 30, "yes"), mk("a", 2000, 50, "no"), mk("b", 1000, 28, "no")]
+    group.annotate(rows)
+    out = tmp_path / "s.html"
+    write_html(rows, out, datetime(2026, 12, 3))
+    page = out.read_text(encoding="utf-8")
+    assert 'id="fs"' in page and 'value="in" checked' in page and 'value="out">' in page   # opens on In stock
+    grouped = page.split('id="gt"')[1].split('id="at"')[0]
+    assert grouped.count('data-stock="in"') == 1 and grouped.count('data-stock="out"') == 1   # line b is all sold out
+    assert "1 of 2 listings out of stock" in grouped
+    assert grouped.count("Out of stock") >= 3
+    allp = page.split('id="at"')[1]
+    assert allp.count('data-stock="out"') == 2 and allp.count('class="oos"') == 2

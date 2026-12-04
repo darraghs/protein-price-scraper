@@ -37,6 +37,7 @@ COLUMNS = [  # (csv field, header, kind)
     ("leucine_ge_2_5g", "≥2.5g leu", "text"),
     ("est_diaas", "DIAAS", "num"),
 ]
+COLUMN_NAME_AT = 1  # index of the Product cell (Buy is inserted after it)
 BUY_AT = 2  # Buy button goes right after Product so it is always on screen
 
 CSS = """body{font:14px system-ui,sans-serif;margin:1.5rem;color:#222}h1{font-size:1.3rem;margin:0 0 .3rem}
@@ -61,16 +62,16 @@ tbody.grp>tr.parent.open td:first-child::before{content:"▾"}tbody.grp>tr.paren
 tbody.grp>tr.detail>td{background:#f7f8fa;padding:.4rem .6rem .8rem 2.4rem;white-space:normal}
 table.sub td:last-child{white-space:normal;min-width:18rem}table.sub{width:auto;min-width:60%;background:#fff;border:1px solid #e3e3e3}table.sub th{position:static;cursor:default;background:#eef0f4}
 .star{display:inline-block;background:#fff3cd;color:#7a5b00;border:1px solid #f0d58a;border-radius:10px;padding:0 .45rem;font-size:.8rem;margin-left:.3rem}
-.star.best{background:#e5f4ea;color:#1b6b38;border-color:#b6dcc3}.muted{color:#777;font-size:.85rem}
+.star.best{background:#e5f4ea;color:#1b6b38;border-color:#b6dcc3}.muted{color:#777;font-size:.85rem}.oos td{color:#999}.oos td a.buy{background:#9aa3b2}.oos-tag{display:inline-block;background:#f3e1e1;color:#9b2c2c;border:1px solid #e3b5b5;border-radius:10px;padding:0 .45rem;font-size:.8rem;margin-left:.3rem}
 details{margin:0 0 1rem;color:#444}summary{cursor:pointer;font-weight:600}details p{margin:.4rem 0;max-width:60rem}"""
 
 JS = r"""(function(){
 const $=id=>document.getElementById(id);
-const ft=$('ft'),fg=$('fg'),cnt=$('cnt'),gt=$('gt'),at=$('at'),bg=$('vg'),ba=$('va'),bx=$('xa');
+const ft=$('ft'),fg=$('fg'),fs=$('fs'),cnt=$('cnt'),gt=$('gt'),at=$('at'),bg=$('vg'),ba=$('va'),bx=$('xa');
 const gbodies=[...gt.tBodies],arows=[...at.tBodies[0].rows];let view='grouped';
 const boxes=m=>[...m.querySelectorAll('input')];
 const chosen=m=>new Set(boxes(m).filter(c=>c.checked).map(c=>c.value));
-const pass=el=>{const t=chosen(ft),g=chosen(fg);return(!t.size||t.has(el.dataset.type))&&(!g.size||g.has(el.dataset.grade))};
+const pass=el=>{const t=chosen(ft),g=chosen(fg),k=chosen(fs);return(!t.size||t.has(el.dataset.type))&&(!g.size||g.has(el.dataset.grade))&&(!k.size||k.has(el.dataset.stock))};
 function label(m){const on=boxes(m).filter(c=>c.checked);const sm=m.querySelector('summary');
  sm.textContent=on.length===0?m.dataset.all:on.length<=2?on.map(c=>c.nextElementSibling.textContent).join(', '):on.length+' selected'}
 function apply(){let n=0;
@@ -78,15 +79,16 @@ function apply(){let n=0;
   cnt.textContent='Showing '+n+' of '+gbodies.length+' product lines (click a line for its sizes and flavours)'}
  else{arows.forEach(r=>{const ok=pass(r);r.hidden=!ok;if(ok)n++});cnt.textContent='Showing '+n+' of '+arows.length+' listings'}}
 function counts(){const els=view==='grouped'?gbodies:arows,tc={},gc={};
- els.forEach(e=>{tc[e.dataset.type]=(tc[e.dataset.type]||0)+1;gc[e.dataset.grade]=(gc[e.dataset.grade]||0)+1});
+ const sc={};els.forEach(e=>{tc[e.dataset.type]=(tc[e.dataset.type]||0)+1;gc[e.dataset.grade]=(gc[e.dataset.grade]||0)+1;sc[e.dataset.stock]=(sc[e.dataset.stock]||0)+1});
+ boxes(fs).forEach(c=>c.parentNode.querySelector('b').textContent=sc[c.value]||0);
  boxes(ft).forEach(c=>c.parentNode.querySelector('b').textContent=tc[c.value]||0);
  boxes(fg).forEach(c=>c.parentNode.querySelector('b').textContent=gc[c.value]||0)}
 function setView(v){view=v;counts();gt.hidden=v!=='grouped';at.hidden=v==='grouped';bx.hidden=v!=='grouped';
  bg.classList.toggle('on',v==='grouped');ba.classList.toggle('on',v!=='grouped');apply()}
 bg.onclick=()=>setView('grouped');ba.onclick=()=>setView('all');
-[ft,fg].forEach(m=>{m.onchange=()=>{label(m);apply()};label(m)});
-document.addEventListener('click',e=>[ft,fg].forEach(m=>{if(!m.contains(e.target))m.open=false}));
-$('reset').onclick=()=>{[ft,fg].forEach(m=>{boxes(m).forEach(c=>c.checked=false);label(m)});apply()};
+[ft,fg,fs].forEach(m=>{m.onchange=()=>{label(m);apply()};label(m)});
+document.addEventListener('click',e=>[ft,fg,fs].forEach(m=>{if(!m.contains(e.target))m.open=false}));
+$('reset').onclick=()=>{[ft,fg,fs].forEach(m=>{boxes(m).forEach(c=>c.checked=c.defaultChecked);label(m)});apply()};
 let open=false;bx.onclick=()=>{open=!open;gbodies.forEach(b=>{b.rows[0].classList.toggle('open',open);b.rows[1].hidden=!open});bx.textContent=open?'Collapse all':'Expand all'};
 gt.addEventListener('click',e=>{const tr=e.target.closest('tr.parent');if(!tr||e.target.closest('a'))return;
  const d=tr.nextElementSibling;d.hidden=!d.hidden;tr.classList.toggle('open',!d.hidden)});
@@ -194,6 +196,9 @@ def _order_lines(lines: dict[tuple, list[dict]]) -> list[list[dict]]:
 
 def _group_body(children: list[dict], others: list[str] | None = None) -> str:
     children = sorted(children, key=lambda c: (_f(c.get("pack_size_g")) or 0, _f(c.get("price")) or 0))
+    live = [c for c in children if c.get("in_stock") != "no"]
+    pool = live or children  # a line's headline figures come from what can be bought; all sold out: from what is listed
+    all_children, children = children, pool
     best = _best(children)
     e = lambda x: html.escape(str(x), quote=True)
     cur = best.get("currency") or "EUR"
@@ -207,25 +212,28 @@ def _group_body(children: list[dict], others: list[str] | None = None) -> str:
     best_note = f'<span class="muted"> at {_size(best.get("pack_size_g"))}</span>' if len(sizes) > 1 and best.get("pack_size_g") else ""
     pack_txt = "–" if not sizes else (_size(sizes[0]) if len(sizes) == 1 or sizes[0] == sizes[-1] else f"{_size(sizes[0])}–{_size(sizes[-1])}")
     price_txt = "" if not prices else (_money(min(prices), cur) if min(prices) == max(prices) else f"{_money(min(prices), cur)}–{_money(max(prices), cur)}")
-    listing_txt = "1 listing" if single else (f"{n_sizes} size{'s' if n_sizes != 1 else ''} · {len(children)} listings" if n_sizes else f"{len(children)} listings")
+    single = len(all_children) == 1
+    listing_txt = "1 listing" if single else (f"{n_sizes} size{'s' if n_sizes != 1 else ''} · {len(all_children)} listings" if n_sizes else f"{len(all_children)} listings")
     ty = _type_key(best)
     also = f'<div class="muted">also at {html.escape(", ".join(others))}</div>' if others else ""
     link = best.get("buy_link") or ""
     num = lambda v, kind, extra="": f'<td class="n" data-v="{e(v)}">{_fmt(str(v), kind) if v not in ("", None) else ""}{extra}</td>'
+    out_tag = "" if live else ' <span class="oos-tag">Out of stock</span>'
+    some_out = f'<div class="muted">{len(all_children) - len(live)} of {len(all_children)} listings out of stock</div>' if live and len(live) < len(all_children) else ""
     parent = (
-        f'<tr class="parent" title="{e(best.get("notes") or "")}"><td data-v=""></td>'
+        f'<tr class="parent{"" if live else " oos"}" title="{e(best.get("notes") or "")}"><td data-v=""></td>'
         f'<td data-v="{e(best.get("retailer") or "")}">{html.escape(best.get("retailer") or "")}</td>'
-        f'<td class="name" data-v="{e(title or "")}">{html.escape(title or "")}{also}</td>'
+        f'<td class="name" data-v="{e(title or "")}">{html.escape(title or "")}{out_tag}{also}{some_out}</td>'
         f'<td data-v=""><a class="buy" href="{e(link)}" target="_blank" rel="noopener nofollow">Buy</a></td>'
         f'<td data-v="{e(best.get("protein_type") or "")}">{html.escape(TYPE_LABELS.get(best.get("protein_type") or "", best.get("protein_type") or "")) if best.get("protein_type") else "<span class=na>unknown</span>"}</td>'
         f'{_grade_cell(best)}'
         f'<td class="n" data-v="{"" if pg is None else pg}">{"" if pg is None else f"{pg:.4f}"}{best_note}{star}</td>'
-        f'<td data-v="{n_sizes}">{html.escape(pack_txt)}</td>'
+        f'<td data-v="{"" if not sizes else f"{sizes[0]:g}"}">{html.escape(pack_txt)}</td>'
         f'<td class="n" data-v="{"" if not prices else min(prices)}">{html.escape(price_txt)}</td>'
-        f'<td data-v="{len(children)}">{html.escape(listing_txt)}</td>'
+        f'<td data-v="{len(all_children)}">{html.escape(listing_txt)}</td>'
         f'{num(best.get("protein_per_serving_g"), "num")}{num(best.get("est_leucine_per_serving_g"), "num")}{num(best.get("est_diaas"), "num")}</tr>')
     sub = []
-    for c in children:
+    for c in all_children:
         ccur = c.get("currency") or "EUR"
         flags = ""
         if c.get("best_size") == "yes":
@@ -234,8 +242,10 @@ def _group_body(children: list[dict], others: list[str] | None = None) -> str:
             flags += '<span class="star">★ cheapest for this pack</span>'
         if c.get("same_pack_elsewhere"):
             flags += f' <span class="muted">also {html.escape(c["same_pack_elsewhere"].replace("EUR", "€"))}</span>'
+        gone = c.get("in_stock") == "no"
         sub.append(
-            f'<tr><td class="name">{html.escape(c.get("product_name") or "")}</td>'
+            f'<tr{" class=\"oos\"" if gone else ""}><td class="name">{html.escape(c.get("product_name") or "")}'
+            f'{"<span class=\"oos-tag\">Out of stock</span>" if gone else ""}</td>'
             f'<td><a class="buy" href="{e(c.get("buy_link") or "")}" target="_blank" rel="noopener nofollow">Buy</a></td>'
             f'<td class="n">{html.escape(_size(c.get("pack_size_g")))}</td>'
             f'<td class="n{" warn" if ccur != "EUR" else ""}">{html.escape(_money(c.get("price"), ccur))}</td>'
@@ -247,7 +257,8 @@ def _group_body(children: list[dict], others: list[str] | None = None) -> str:
     sub_head = "".join(f"<th>{h}</th>" for h in ["Listing", "Buy", "Pack", "Price", "€ / g protein", "€ / 25g protein", "€ / serving", "Protein %", "kcal / serving", ""])
     detail = (f'<tr class="detail" hidden><td colspan="13"><table class="sub"><thead><tr>{sub_head}</tr></thead>'
               f'<tbody>{"".join(sub)}</tbody></table></td></tr>')
-    return (f'<tbody class="grp" data-type="{e(ty)}" data-grade="{e(best.get("quality_grade") or "none")}">'
+    return (f'<tbody class="grp" data-type="{e(ty)}" data-grade="{e(best.get("quality_grade") or "none")}" '
+            f'data-stock="{"in" if live else "out"}">'
             f'{parent}{detail}</tbody>')
 
 
@@ -270,6 +281,10 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
     grade_opts = "".join(
         f'<label><input type="checkbox" value="{g}"><span>{"Grade " + g if g != "none" else "Not graded"}</span> (<b>{gcounts[g]}</b>)</label>'
         for g in ["A", "B", "C", "D", "none"] if g in gcounts)
+
+    n_out = sum(1 for r in rows if r.get("in_stock") == "no")
+    stock_opts = (f'<label><input type="checkbox" value="in" checked><span>In stock</span> (<b>{len(rows) - n_out}</b>)</label>'
+                  f'<label><input type="checkbox" value="out"><span>Out of stock</span> (<b>{n_out}</b>)</label>')
 
     heads = [f"<th>{h}</th>" for _, h, _ in COLUMNS]
     heads.insert(BUY_AT, "<th>Buy</th>")
@@ -294,7 +309,11 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
         link = r.get("buy_link") or ""
         cells.insert(BUY_AT, f'<td data-v=""><a class="buy" href="{html.escape(link, quote=True)}" target="_blank" '
                              f'rel="noopener nofollow">Buy</a></td>')
-        body.append(f'<tr data-type="{html.escape(_type_key(r), quote=True)}" '
+        gone = r.get("in_stock") == "no"
+        if gone:
+            cells[COLUMN_NAME_AT] = cells[COLUMN_NAME_AT].replace("</td>", '<span class="oos-tag">Out of stock</span></td>')
+        body.append(f'<tr{" class=\"oos\"" if gone else ""} data-stock="{"out" if gone else "in"}" '
+                    f'data-type="{html.escape(_type_key(r), quote=True)}" '
                     f'data-grade="{html.escape(r.get("quality_grade") or "none", quote=True)}" '
                     f'title="{html.escape(r.get("notes") or "", quote=True)}">{"".join(cells)}</tr>')
 
@@ -305,7 +324,7 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
         "best-value size. <span class=\"star best\">★ best-value size</span> marks the cheapest size per gram of "
         "protein at that retailer. <span class=\"star\">★ cheapest</span> means the lowest price per gram of protein "
         "among retailers selling the same pack (within 3% of the same weight, euro prices only); the other "
-        "retailers' prices are shown beside it. Nothing is hidden: <b>All products</b> lists every scraped row.</p>"
+        "retailers' prices are shown beside it. Nothing is hidden: <b>All products</b> lists every scraped row. Sold-out sizes stay in the list, greyed and tagged &quot;Out of stock&quot;; they never count as cheapest, and the <b>Stock</b> filter controls whether they show. <b>In stock</b> is ticked when the page opens: untick it to see sold-out items, or tick Out of stock to see only those.</p>"
         f"<p><b>Grades.</b> Each product scores up to 2 points for <b>DIAAS</b> (protein digestibility, FAO bands: "
         f"{DIAAS_EXCELLENT:.2f} or more = 2, {DIAAS_GOOD:.2f}-{DIAAS_EXCELLENT - 0.01:.2f} = 1, lower = 0) and up to "
         f"2 points for <b>leucine per serving</b> ({LEUCINE_THRESHOLD_G:g} g or more = 2, "
@@ -314,7 +333,7 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
         "<p>DIAAS is a typical value for the protein type, and leucine is read from the label when the page gives it, "
         "otherwise estimated from the type, so treat grades as a guide. A dashed badge means the grade is provisional "
         "(protein type unknown or low-confidence DIAAS, e.g. beef). Grades say nothing about price; sort the "
-        "€ columns for that. Delivery charges, free-delivery thresholds and stock are not included, so check the "
+        "€ columns for that. Delivery charges and free-delivery thresholds are not included, so check the "
         "retailer before deciding which is cheapest.</p></details>")
 
     # grouped table: one tbody (parent line + hidden detail) per product per retailer
@@ -323,7 +342,7 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
         lines.setdefault((r.get("product_group_id") or r.get("product_name"), r.get("retailer")), []).append(r)
     ordered_lines = _order_lines(lines)
     g_heads = "".join(f"<th>{h}</th>" for h in ["", "Retailer", "Product", "Buy", "Type", "Grade", "€ / g protein (best size)",
-                                                  "Packs", "Price", "Listings", "Protein / serving (g)", "Leucine (g)", "DIAAS"])
+                                                  "Pack sizes", "Price", "Listings", "Protein / serving (g)", "Leucine (g)", "DIAAS"])
     sold_by: dict[str, set] = {}
     for (gid, ret) in lines:
         sold_by.setdefault(gid, set()).add(ret)
@@ -337,6 +356,7 @@ def write_html(rows: list[dict], path, generated: datetime) -> None:
             f'<button id="va" type="button">All products</button></span>'
             f'<label>Type <details class="ms" id="ft" data-all="All types"><summary></summary><div class="opts">{type_opts}</div></details></label>'
             f'<label>Grade <details class="ms" id="fg" data-all="All grades"><summary></summary><div class="opts">{grade_opts}</div></details></label>'
+            f'<label>Stock <details class="ms" id="fs" data-all="All stock"><summary></summary><div class="opts">{stock_opts}</div></details></label>'
             f'<button id="reset" type="button">Reset</button><button id="xa" type="button">Expand all</button>'
             f'<span id="cnt"></span></div>'
             f'<table id="gt"><thead><tr>{g_heads}</tr></thead>{g_body}</table>'

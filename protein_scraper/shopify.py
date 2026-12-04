@@ -30,6 +30,9 @@ def shop_currency(html: str) -> str | None:
 
 
 def pick_variant(data: dict, url: str, pack_hint_g: float | None) -> dict | None:
+    """The variant the URL names, else the one matching the pack-size hint, else the first. Sold-out variants are
+    passed over for an available one; when nothing matching is available the first match is returned and the
+    caller sees available=False."""
     variants = data.get("variants") or []
     if not variants:
         return None
@@ -38,13 +41,13 @@ def pick_variant(data: dict, url: str, pack_hint_g: float | None) -> dict | None
         for v in variants:
             if str(v.get("id")) == wanted:
                 return v
+    pool = variants
     if pack_hint_g:
-        for v in variants:
-            w = parse_weight_g(v.get("title") or v.get("name") or "")
-            if w and abs(w - pack_hint_g) < 1:
-                return v
-    available = [v for v in variants if v.get("available")]
-    return (available or variants)[0]
+        sized = [v for v in variants
+                 if (w := parse_weight_g(v.get("title") or v.get("name") or "")) and abs(w - pack_hint_g) < 1]
+        pool = sized or variants
+    available = [v for v in pool if v.get("available", True)]
+    return (available or pool)[0]
 
 
 def variant_facts(data: dict, variant: dict) -> dict:

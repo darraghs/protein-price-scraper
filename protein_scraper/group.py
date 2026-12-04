@@ -37,7 +37,8 @@ FLAVOUR = set("""chocolate vanilla strawberry banana cream caramel salted cookie
  pistachio toffee fudge brownie cereal fruity honey maple syrup golden rich gourmet smooth supreme berry berries forest red
  velvet pina colada bubblegum candy popcorn mint dark milkshake creamy jelly kiwi lime cherry pineapple summer fruits sundae
  dream chip doughnut donut churros banoffee pie lemonade cola blue razz iced mixed fruit tropical passion hershey hersheys
- cookies oreo kinder bueno lotus biscoff rocky road custard jam choc vanila straw choco choccy nutty creme delight belgian double juicy""".split())
+ cookies oreo kinder bueno lotus biscoff rocky road custard jam choc vanila straw choco choccy nutty creme delight belgian double juicy french bean delicious deliciously smores cake batter pudding swirl crunch crisp
+ frosted birthday waffle pancake pastry sticky chewy sweet salty vienna swiss turkish""".split())
 NOISE = set("powder protein the and of pre order bb free by new".split())
 # Marketing words that differ between a brand's own shop and a reseller without changing the product:
 # "Gold Standard 100% Casein" (Optimum Nutrition) is HP's "Optimum Nutrition Casein". Kept in the label, ignored for matching.
@@ -75,7 +76,7 @@ def product_key(name: str | None, retailer: str | None) -> tuple[str, list[str],
     n = f" {_clean(name)} "
     for b in sorted(BRANDS, key=len, reverse=True):
         n = n.replace(f" {b} ", " ")
-    label = [w for w in n.split() if w not in FLAVOUR and (not w.isdigit() or len(w) == 3) and w != "bb"]
+    label = [w for w in n.split() if w not in FLAVOUR and (not w.isdigit() or len(w) == 3) and w != "bb" and len(w) > 1]
     words = [w for w in label if w not in NOISE and w not in DESCRIPTORS]
     return (brand or f"({retailer})"), words, label
 
@@ -104,6 +105,10 @@ def _num(v) -> float | None:
         return float(v) if v not in ("", None) else None
     except (TypeError, ValueError):
         return None
+
+
+def _sold_out(r: dict) -> bool:
+    return str(r.get("in_stock") or "").lower() == "no"
 
 
 def unit_price(r: dict) -> float | None:
@@ -177,7 +182,7 @@ def annotate(rows: list[dict], tolerance: float = 0.03, aliases: list | None = N
     # best-value size per (group, retailer)
     by_gr: dict[tuple, list[dict]] = defaultdict(list)
     for r in rows:
-        if unit_price(r) is not None and _is_eur(r):
+        if unit_price(r) is not None and _is_eur(r) and not _sold_out(r):
             by_gr[(r["_key"], r.get("retailer"))].append(r)
     for lst in by_gr.values():
         if len({r["pack_class_g"] for r in lst}) >= 2:
@@ -190,7 +195,7 @@ def annotate(rows: list[dict], tolerance: float = 0.03, aliases: list | None = N
     by_gp: dict[tuple, dict[str, dict]] = defaultdict(dict)
     for r in rows:
         pg = unit_price(r)
-        if pg is None or not _is_eur(r) or r["pack_class_g"] == "":
+        if pg is None or not _is_eur(r) or r["pack_class_g"] == "" or _sold_out(r):
             continue
         slot = by_gp[(r["_key"], r["pack_class_g"])]
         ret = r.get("retailer")
@@ -209,7 +214,7 @@ def annotate(rows: list[dict], tolerance: float = 0.03, aliases: list | None = N
             me["same_pack_elsewhere"] = "; ".join(f"{o['retailer']} EUR{_num(o['price']):.2f}" for o in others)
     # flavours of a pack share its flags
     for r in rows:
-        if r["cheapest_for_pack"] == "" and r["pack_class_g"] != "" and _is_eur(r):
+        if r["cheapest_for_pack"] == "" and r["pack_class_g"] != "" and _is_eur(r) and not _sold_out(r):
             slot = by_gp.get((r["_key"], r["pack_class_g"]), {})
             rep = slot.get(r.get("retailer"))
             if rep is not None and rep is not r:

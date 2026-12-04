@@ -28,3 +28,6 @@ yes,Optimum Nutrition,,https://www.optimumnutrition.com/collections/protein?filt
 yes,Bulk EU,,https://www.bulk.com/eu/protein,,,,,,,category,,,,,,,"Category page - vitamins, bars, mass gainers etc. are filtered out"
 yes,Zumub,,https://www.zumub.com/EN/protein,,,,,,,category,200,,,,,,"Category page, 149 products over several pages. Size variants share one page (#id in the link)"
 yes,Holland & Barrett IE,,https://www.hollandandbarrett.ie/shop/sports-nutrition/protein/,,,,,,,category,200,,,,,browser,Category page - needs browser mode
+yes,AOB Nutrition,,https://aobnutrition.ie/collections/protein,,,,,,,category,200,,,,,,"Shopify collection, read via products.json. Flavours are variants."
+yes,Discount Supplements,,https://www.discountsupplements.ie/proteins,,,,,,,category,200,,,,,,Category page. Based in Bray (Wicklow) and Newry: check delivery to the Republic. Sachets and tablets on the page are filtered out as non-protein.
+yes,Megapump,,https://megapump.ie/collections/protein,,,,,,,category,200,,,,,,"Shopify collection. Includes 30 g SAMPLE listings, which should be dropped as too small to compare."

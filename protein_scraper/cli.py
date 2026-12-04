@@ -83,7 +83,7 @@ def collapse_flavours(data: list[dict]) -> tuple[list[dict], int]:
     counts: dict = {}
     out = []
     for r in data:
-        key = (r["retailer"], r["product_group_id"], r["pack_size_g"], r["price"], r["currency"])
+        key = (r["retailer"], r["product_group_id"], r["pack_size_g"], r["price"], r["currency"], r.get("in_stock"))
         if r.get("price") in (None, "") or key not in kept:
             kept[key] = r
             counts[key] = 1
@@ -168,6 +168,8 @@ def build_inputs(site: dict, html: str | None, error: str | None, shop_json: dic
         p.leucine_per_serving_g = s.leucine_per_serving_g
         p.currency = s.currency or "EUR"
         p.variants = s.variants
+        p.in_stock = s.in_stock
+        p.sold_out_variants = s.sold_out_variants
         ingredients = s.ingredients
         if shop_json:
             v = shopify.pick_variant(shop_json, p.url, pack_hint)
@@ -178,6 +180,8 @@ def build_inputs(site: dict, html: str | None, error: str | None, shop_json: dic
                 p.pack_size_g = facts["pack_size_g"] or p.pack_size_g
                 p.currency = shopify.shop_currency(html) or p.currency
                 p.variants = []
+                p.sold_out_variants = []
+                p.in_stock = bool(v.get("available", True))
                 p.url = shopify.variant_link(p.url, v)
                 s.sources["price"] = "shopify"
         if s.sources.get("price") == "text":
@@ -291,19 +295,26 @@ def main(argv: list[str] | None = None) -> int:
             if jerr:
                 log.debug(f"shopify json failed for {url}: {jerr}")
         inputs = build_inputs({**site, "url": url}, html, err, shop_json, refs, fx)
-        variants = [] if (site.get("pack_size_g") or site.get("price_eur")) else inputs.variants
+        fixed = bool(site.get("pack_size_g") or site.get("price_eur"))
+        variants = [] if fixed else inputs.variants
+        sold_out = [] if fixed else inputs.sold_out_variants
         if variants:
             variants, folded = sanity.collapse_variants(variants)
             if folded:
                 inputs.notes.append(f"{folded} near-identical size(s) at the same price folded into one")
-        if not variants:
+        if sold_out:
+            sold_out, _ = sanity.collapse_variants(sold_out)
+        if not variants and not sold_out:
             return [compute(inputs, refs, stamp)]
         # the page offers several pack sizes: one row per size, each with its own price
+        listed = len(variants) + len(sold_out)
         return [compute(dataclasses.replace(inputs, pack_size_g=size, price_eur=price, currency=cur,
-                                            name=named_with_size(inputs.name, size), variants=[],
-                                            notes=inputs.notes + [f"size {size_label(size)} of {len(variants)} listed"]),
+                                            name=named_with_size(inputs.name, size), variants=[], sold_out_variants=[],
+                                            in_stock=live,
+                                            notes=inputs.notes + [f"size {size_label(size)} of {listed} listed"] +
+                                                  ([] if live else ["out of stock"])),
                         refs, stamp)
-                for size, price, cur in variants]
+                for live, group_ in ((True, variants), (False, sold_out)) for size, price, cur in group_]
 
     def expand_category(site: dict, html: str) -> list[str]:
         url = site["url"]
@@ -378,6 +389,9 @@ def main(argv: list[str] | None = None) -> int:
     for r in rows:
         unique.setdefault((link_key(r.buy_link), r.pack_size_g), r)
     rows = list(unique.values())
+    n_out = sum(1 for r in rows if r.in_stock == "no")
+    if n_out:
+        log.info(f"{n_out} listing(s) are out of stock: kept in the list, marked, and left out of 'cheapest'")
 
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
